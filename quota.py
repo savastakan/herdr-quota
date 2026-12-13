@@ -16,9 +16,9 @@ def parse(name, data):
     row = data[0] if isinstance(data, list) else data
     if row.get('error'):
         msg = str(row['error']).lower()
-        return 'Oturum aç: ' + name.lower() if any(
+        return 'Sign in to ' + name.lower() if any(
             s in msg for s in ('not logged', 'unauthorized', 'authenticate', 'login required')
-        ) else 'Veri alınamadı'
+        ) else 'Unable to fetch usage'
     result = []
     usage = row.get('usage') or {}
     windows = [(key, usage.get(key) or {}) for key in ('primary','secondary','tertiary')]
@@ -43,7 +43,7 @@ def parse(name, data):
             except ValueError:
                 pass
         result.append((label, percent, reset))
-    return result or 'Kota bilgisi yok'
+    return result or 'No quota data'
 
 
 def gemini_usage(data):
@@ -60,7 +60,7 @@ def gemini_usage(data):
             key, mins = ('primary',300) if window == '5h' else ('secondary',10080)
             usage[key] = dict(usedPercent=100*(1-left), windowMinutes=mins,
                               resetsAt=bucket.get('reset_time'))
-    return parse('Gemini', {'usage':usage}) if usage else 'Kota yok: agy usage'
+    return parse('Gemini', {'usage':usage}) if usage else 'No quota data. Run agy usage'
 
 
 def fetch(name):
@@ -71,17 +71,17 @@ def fetch(name):
                                capture_output=True, timeout=60,
                                env=dict(os.environ, AGY_CLI_DISABLE_AUTO_UPDATE='true'))
             if p.returncode or not p.stdout.strip():
-                return 'Kontrol: agy usage'
+                return 'Run agy usage'
             return gemini_usage(json.loads(p.stdout))
         p = subprocess.run([CLI, 'usage', '--provider', name.lower(), '--format',
                             'json', '--json-only'], capture_output=True, timeout=35)
         return parse(name, json.loads(p.stdout))
     except FileNotFoundError:
-        return 'agy bulunamadı' if name == 'Gemini' else 'CodexBar bulunamadı'
+        return 'agy not found' if name == 'Gemini' else 'CodexBar not found'
     except subprocess.TimeoutExpired:
-        return 'Zaman aşımı'
+        return 'Request timed out'
     except (OSError, ValueError, AttributeError, IndexError, TypeError):
-        return 'Veri alınamadı'
+        return 'Unable to fetch usage'
 
 
 def remaining(reset):
@@ -126,7 +126,7 @@ def dashboard(screen):
         width = w//3 if columns else w
         for i,name in enumerate(NAMES):
             x,y = (i*width,0) if columns else (0,i)
-            data = values.get(name,'Yükleniyor…')
+            data = values.get(name,'Loading…')
             if columns and h == 2 and isinstance(data,list) and len(data) == 2:
                 for j,(label,pct,reset) in enumerate(data):
                     title = 'Fable' if label == 'Fable' else name+' '+label

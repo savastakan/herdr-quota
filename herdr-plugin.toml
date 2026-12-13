@@ -2,7 +2,7 @@ id = "stakan.quota"
 name = "AI Quota"
 version = "1.2.0"
 min_herdr_version = "0.9.5"
-description = "Claude, Codex ve Gemini kota kullanımı"
+description = "Track Claude, Fable, Codex and Gemini usage in a compact panel"
 platforms = ["linux", "macos"]
 
 [[actions]]
