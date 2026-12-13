@@ -1,32 +1,63 @@
 # Herdr AI Quota
 
-A two-line bottom panel for [Herdr](https://herdr.dev/tui/). Your terminal keeps keyboard focus. Herdr reserves at least 10% of the split, including borders. With only one usable line, the two views alternate every five seconds.
+See AI quota usage, reset times and idle TRUBA GPU servers in two lines at the bottom of [Herdr](https://herdr.dev/tui/). Your terminal keeps keyboard focus.
 
-```text
-Claude 7d:40%/2d3h Fable:50%/2d3h | Codex 5h:20%/3h10m | Gemini 5h:10%/4h12m
-TRUBA H200:9/35 H100:0/24 V100:0/16 P100:0/24 | CPU 4% | RAM 10% | 1 idle | Jobs 0
-```
+![Example Herdr terminal with Claude, Fable, Codex and Gemini usage above TRUBA server availability and host metrics](docs/panel.png)
 
-Cyan highlights labels. Usage is green below 70%, yellow from 70% and red from 90%. GPU server counts are green when at least one is idle and red when none are idle. Yellow marks pending or blocked work and unavailable counts.
+*Illustration with sample values. The TRUBA section appears on supported ARF and CUDA login hosts.*
 
-The first line shows quota used and time until reset. Narrow panels drop timers first. The second shows host usage, agent states, Slurm jobs, workspace/tab/pane counts, directory, host, time and load as space permits. Disk usage refers to the home filesystem. CPU and RAM require Linux. Quotas refresh every 120 seconds, Slurm every 60 seconds and other metrics every 15 seconds.
+[Quick start](#quick-start) · [Reading the panel](#reading-the-panel) · [TRUBA](#truba) · [Local development](#local-development)
 
-On TRUBA login hosts, the second line starts with fully idle GPU servers divided by all reported servers of each model. Mixed, reserved and unavailable nodes count only toward totals. A question mark means missing data. Every minute the panel runs sinfo locally and via noninteractive SSH to cuda-ui or arf-ui3 with strict host verification. Jobs counts your local Slurm jobs. CPU, RAM and disk describe the login host.
+## Quick start
 
-## Requirements
+Use Herdr 0.9.5 or later and Python 3.9+ with `curses`. Tested on Linux.
 
-- Herdr 0.9.5 or later and Python 3.9+ with `curses`. Tested on Linux.
-- For Claude and Codex, install the [CodexBar CLI](https://github.com/steipete/CodexBar/blob/main/docs/cli.md) and sign in to each provider. Fable appears only when Claude reports a separate quota for it.
-- For Gemini, install the [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/) and sign in. The panel reads the Gemini Models group from `agy usage --json`.
-
-## Install and open
+Run these commands inside Herdr.
 
 ```sh
 herdr plugin install savastakan/herdr-quota
 herdr plugin action invoke show --plugin stakan.quota
 ```
 
-You can also select **AI Quota** from Herdr’s actions. Running the action again leaves the existing panel in place. Focus the panel to refresh with `r` or close with `q` or Esc.
+You can also select **AI Quota** from Herdr’s actions. Running the action again in the same tab keeps the existing panel open.
+
+| To see | Set up |
+| --- | --- |
+| Claude and Codex | Install the [CodexBar CLI](https://github.com/steipete/CodexBar/blob/main/docs/cli.md) and sign in to the providers you use. Fable appears when Claude reports a separate quota. |
+| Gemini | Install the [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/), sign in and check that `agy usage --json` returns the Gemini Models group. |
+
+Focus the panel to press <kbd>r</kbd> for a refresh or <kbd>q</kbd> / <kbd>Esc</kbd> to close it.
+
+## Reading the panel
+
+![Codex 5h at 75 percent resets in 2 hours 16 minutes. Nine of 35 H200 servers and zero of 24 H100 servers are idle.](docs/guide.png)
+
+**Top row** · Each percentage shows quota **used**. The time after the slash is the countdown to reset. Narrow terminals hide timers first.
+
+**Bottom row** · Fields appear as space permits. With only one usable line, the two rows alternate every five seconds. Herdr reserves at least 10% of the split, including borders.
+
+| Example | Meaning | Refresh |
+| --- | --- | --- |
+| `Codex 5h:75%/2h16m` | 75% of the five-hour quota used, 2 hours and 16 minutes until reset | 120 s |
+| `TRUBA H200:9/35` | 9 fully idle H200 servers out of 35 reported | 60 s |
+| `Jobs 2 running` | Two of your jobs are running on the local Slurm cluster | 60 s |
+| `CPU 4% · RAM 10% · Disk 49%` | Host CPU and RAM usage on Linux, plus home filesystem usage | 15 s |
+| `1 working` | One Herdr agent is working | 15 s |
+| `1W 1T 2P` | One workspace, one tab and two panes, including the quota panel | 15 s |
+
+Cyan marks labels. The remaining colors depend on the field.
+
+| Color | Quota and resource usage | GPU servers |
+| --- | --- | --- |
+| 🟢 Green | Below 70% | At least one fully idle server |
+| 🟡 Yellow | 70–89% | Missing data (`?`) |
+| 🔴 Red | 90% or more | No fully idle servers |
+
+## TRUBA
+
+The panel counts **servers**, not individual GPU cards. A server listed in multiple partitions counts once. Mixed, reserved and unavailable servers contribute only to the total. An idle server may still be subject to scheduling restrictions.
+
+On TRUBA login hosts, the plugin runs `sinfo` locally and queries the other cluster over noninteractive SSH every minute. It connects to `cuda-ui` from ARF or `arf-ui3` from CUDA with strict host key checking. If a count shows `?`, check that the remote host is reachable and trusted. `Jobs` uses `squeue --me` on the local cluster only.
 
 ## Local development
 
