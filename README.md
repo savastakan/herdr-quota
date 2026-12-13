@@ -43,7 +43,6 @@ Focus the panel to press <kbd>r</kbd> for a refresh or <kbd>q</kbd> / <kbd>Esc</
 | `Jobs 2 running` | Two of your jobs are running on the local Slurm cluster | 60 s |
 | `CPU 4% · RAM 10% · Disk 49%` | Host CPU and RAM usage on Linux, plus home filesystem usage | 15 s |
 | `1 working` | One Herdr agent is working | 15 s |
-| `1W 1T 2P` | One workspace, one tab and two panes, including the quota panel | 15 s |
 
 Cyan marks labels. The remaining colors depend on the field.
 

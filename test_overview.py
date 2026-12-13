@@ -13,11 +13,11 @@ class OverviewTests(unittest.TestCase):
         self.assertEqual(overview.jobs(), '0')
         self.assertEqual(overview.jobs(), '2 running   1 pending')
 
-    @patch.dict('os.environ', OZET_DIR='/tmp/test dir', HERDR_ENV='0')
-    @patch('overview.run')
-    def test_project(self, run):
-        self.assertEqual(overview.project(), '/tmp/test dir')
-        run.assert_not_called()
+    @patch("overview.listing", return_value=[{"agent_status": "idle"}])
+    def test_compact_summary(self, listing):
+        rows = overview.snapshot()
+        listing.assert_called_once_with("agent")
+        self.assertEqual([v for k, v in rows if not k], ["1 idle"])
 
     def test_two_lines(self):
         from quota import quota_line, status_line

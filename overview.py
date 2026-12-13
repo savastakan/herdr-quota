@@ -34,15 +34,6 @@ def meter(used, total):
     return f"{ratio:.0%}"
 
 
-def project():
-    wid = os.getenv("HERDR_WORKSPACE_ID")
-    panes = listing("pane", "--workspace", wid) if wid else []
-    pane = next((p for p in panes or [] if p.get("focused") and
-                 p["pane_id"] != os.getenv("HERDR_PANE_ID")), {})
-    path = pane.get("foreground_cwd") or pane.get("cwd") or os.getenv("OZET_DIR")
-    return path or "—"
-
-
 def jobs():
     if not shutil.which("squeue"):
         return "—"
@@ -57,9 +48,7 @@ def snapshot():
     linux = sys.platform.startswith("linux")
     if linux:
         start, idle = cpu()
-    ws = listing("workspace")
     agents = listing("agent")
-    path = project()
     queue = "…"
     if linux:
         time.sleep(.2)
@@ -72,8 +61,6 @@ def snapshot():
     states = Counter(a.get("agent_status") for a in agents or [])
     summary = ", ".join(f"{states[k]} {k}" for k in
                         ("blocked", "working", "done", "idle", "unknown") if states[k])
-    session = "—" if ws is None else (
-        f"{len(ws)}W {sum(w['tab_count'] for w in ws)}T {sum(w['pane_count'] for w in ws)}P")
     rows = []
     if linux:
         rows += [("CPU", meter(end-start-rest+idle, end-start)),
@@ -81,9 +68,8 @@ def snapshot():
     return rows + [
         ("Disk", meter(disk.used, disk.total)),
         ("", "—" if agents is None else summary or "0"),
-        ("Jobs", queue), ("", session),
-        ("", Path(path).name or "/"), ("", socket.gethostname().split(".")[0]),
-        ("", time.strftime("%H:%M")), ("Load", f"{os.getloadavg()[0]:.1f}"),
+        ("Jobs", queue),
+        ("Load", f"{os.getloadavg()[0]:.1f}"),
     ]
 
 
