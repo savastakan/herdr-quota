@@ -1,13 +1,17 @@
 # Herdr AI Quota
 
-Track Claude, Claude Fable, Codex and Gemini usage in one compact [Herdr TUI](https://herdr.dev/tui/) panel. The panel refreshes every two minutes. Each percentage shows **quota used**. The time beside each bar shows how long until that quota resets.
-
-## Sample panel
+A two-line bottom panel for [Herdr](https://herdr.dev/tui/). Your terminal keeps keyboard focus. Herdr reserves at least 10% of the split, including borders. With only one usable line, the two views alternate every five seconds.
 
 ```text
-Claude 7d  40% ████░░░░░░ 2d 3h   Codex 5h  20% ██░░░░░░░░ 3h 10m   Gemini 5h  10% █░░░░░░░░░ 4h 12m
-Fable      50% █████░░░░░ 2d 3h   Codex 7d  10% █░░░░░░░░░ 5d 01h   Gemini 7d  30% ███░░░░░░░ 1d 03h
+Claude 7d:40%/2d3h Fable:50%/2d3h | Codex 5h:20%/3h10m | Gemini 5h:10%/4h12m
+TRUBA H200:9/35 H100:0/24 V100:0/16 P100:0/24 | CPU 4% | RAM 10% | 1 idle | Jobs 0
 ```
+
+Cyan highlights labels. Usage is green below 70%, yellow from 70% and red from 90%. GPU server counts are green when at least one is idle and red when none are idle. Yellow marks pending or blocked work and unavailable counts.
+
+The first line shows quota used and time until reset. Narrow panels drop timers first. The second shows host usage, agent states, Slurm jobs, workspace/tab/pane counts, directory, host, time and load as space permits. Disk usage refers to the home filesystem. CPU and RAM require Linux. Quotas refresh every 120 seconds, Slurm every 60 seconds and other metrics every 15 seconds.
+
+On TRUBA login hosts, the second line starts with fully idle GPU servers divided by all reported servers of each model. Mixed, reserved and unavailable nodes count only toward totals. A question mark means missing data. Every minute the panel runs sinfo locally and via noninteractive SSH to cuda-ui or arf-ui3 with strict host verification. Jobs counts your local Slurm jobs. CPU, RAM and disk describe the login host.
 
 ## Requirements
 
@@ -19,19 +23,10 @@ Fable      50% █████░░░░░ 2d 3h   Codex 7d  10% █░░░
 
 ```sh
 herdr plugin install savastakan/herdr-quota
-herdr plugin pane open --plugin stakan.quota --entrypoint dashboard
+herdr plugin action invoke show --plugin stakan.quota
 ```
 
-You can also select **AI Quota** from Herdr’s actions. With the panel focused, press `r` to refresh or `q` or Esc to close it.
-
-## Open a compact bottom panel
-
-Run these commands in a Herdr terminal. Each run opens a new panel.
-
-```sh
-herdr plugin pane open --plugin stakan.quota --entrypoint dashboard --placement split --direction down --target-pane "$HERDR_PANE_ID" --no-focus
-herdr pane resize --pane "$HERDR_PANE_ID" --direction down --amount 0.40
-```
+You can also select **AI Quota** from Herdr’s actions. Running the action again leaves the existing panel in place. Focus the panel to refresh with `r` or close with `q` or Esc.
 
 ## Local development
 

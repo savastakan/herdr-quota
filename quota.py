@@ -1,3 +1,5 @@
+import re
+import overview
 import curses
 import json
 import os
@@ -91,76 +93,143 @@ def remaining(reset):
     return f'{m//1440}d {m//60%24}h' if m >= 1440 else f'{m//60}h {m%60:02}m'
 
 
+def quota_line(values, width):
+    for mode in range(4):
+        parts = []
+        for name in NAMES:
+            data = values.get(name, '…')
+            title = name if mode < 3 else name[:2]
+            if isinstance(data, str):
+                parts.append(title + ' ' + (data if mode < 2 else '…' if data == '…' else 'n/a'))
+                continue
+            windows = []
+            for label, pct, reset in data:
+                timer = remaining(reset).replace(' ', '') if mode == 0 else ''
+                key = label if mode < 3 else label[:1]
+                windows.append(f'{key}:{pct:.0f}%' + (f'/{timer}' if timer else ''))
+            parts.append(title + ' ' + ' '.join(windows))
+        line = ' | '.join(parts)
+        if len(line) <= width:
+            return line
+    return line[:width]
+
+
+def status_line(values, width):
+    parts = []
+    if 'cuda' in values or 'arf' in values:
+        nodes = {}
+        for key in ('cuda', 'arf'):
+            if isinstance(values.get(key), dict):
+                nodes.update(values[key])
+        parts.append('TRUBA')
+        for model in ('H200', 'H100', 'A100', 'V100', 'P100'):
+            if model == 'A100' and model not in nodes:
+                continue
+            part = model + ':' + nodes.get(model, '?')
+            if len(' '.join(parts + [part])) <= width:
+                parts.append(part)
+        parts = [' '.join(parts)[:width]]
+    for label, value in values.get('system', [('', 'Loading…')]):
+        if label == 'Jobs':
+            value = values.get('slurm', '…')
+        part = f'{label} {value}'.strip()
+        if len(part) > 24:
+            part = part[:23] + '…'
+        if len(' | '.join(parts + [part])) <= width:
+            parts.append(part)
+    return ' | '.join(parts)
+
+
+GREEN, YELLOW, RED, CYAN = range(1, 5)
+TOKENS = re.compile(
+    r'\d+%|\d+/\d+|\b(?:Claude|Codex|Gemini|Cl|Co|Ge|Fable|TRUBA|CPU|RAM|Disk|Jobs|Load|'
+    r'working|running|done|blocked|pending|idle|unknown|n/a)\b|[?|…]'
+)
+
+
+def token_color(token):
+    if token.endswith('%'):
+        used = int(token[:-1])
+        return RED if used >= 90 else YELLOW if used >= 70 else GREEN
+    if token[0].isdigit():
+        return GREEN if int(token.split('/')[0]) else RED
+    if token in ('working', 'running', 'done'):
+        return GREEN
+    if token in ('blocked', 'pending', 'unknown', 'n/a', '?'):
+        return YELLOW
+    if token in ('|', '…', 'idle'):
+        return 0
+    return CYAN
+
+
+def draw_line(screen, y, line, colors):
+    line = ''.join(c if c.isprintable() else ' ' for c in line)
+    screen.move(y, 0)
+    end = 0
+    for match in TOKENS.finditer(line):
+        token = match.group()
+        screen.addstr(line[end:match.start()], 0)
+        color = token_color(token)
+        attr = curses.color_pair(color) if colors else 0
+        if color:
+            attr |= curses.A_BOLD
+        elif token == '|':
+            attr |= curses.A_DIM
+        screen.addstr(token, attr)
+        end = match.end()
+    screen.addstr(line[end:], 0)
+
+
 def dashboard(screen):
     try:
         curses.curs_set(0)
     except curses.error:
         pass
-    if curses.has_colors():
+    colors = curses.has_colors()
+    if colors:
         curses.use_default_colors()
         for i, color in enumerate((curses.COLOR_GREEN, curses.COLOR_YELLOW,
                                    curses.COLOR_RED, curses.COLOR_CYAN), 1):
             curses.init_pair(i, color, -1)
     screen.timeout(500)
-    pool = ThreadPoolExecutor(3)
-    pending, values, deadline = {}, {}, 0
+    pool = ThreadPoolExecutor(7)
+    tasks = {name: (120, fetch, (name,)) for name in NAMES}
+    tasks.update(system=(15, overview.snapshot, ()), slurm=(60, overview.jobs, ()))
+    pending, values, deadlines = {}, {}, {}
+    if overview.truba_host():
+        for cluster in ('cuda', 'arf'):
+            tasks[cluster] = (60, overview.cluster_nodes, (cluster,))
+            values[cluster] = {}
     while True:
-        if time.monotonic() >= deadline and not pending:
-            pending = {name:pool.submit(fetch, name) for name in NAMES}
-            deadline = time.monotonic()+120
+        now = time.monotonic()
+        for name, (interval, func, args) in tasks.items():
+            if name not in pending and now >= deadlines.get(name, 0):
+                pending[name] = pool.submit(func, *args)
+                deadlines[name] = now + interval
         for name, task in list(pending.items()):
             if task.done():
-                values[name] = task.result()
+                try:
+                    values[name] = task.result()
+                except Exception:
+                    values[name] = [('System', 'n/a')] if name == 'system' else 'n/a'
                 del pending[name]
         screen.erase()
         h,w = screen.getmaxyx()
-        def put(y,x,s,c=0):
-            if y >= h or x >= w:
-                return
+        lines = [quota_line(values, w), status_line(values, w)]
+        if h == 1:
+            lines = [lines[int(now // 5) % 2]]
+        for y, line in enumerate(lines):
             try:
-                screen.addstr(y,x,s[:w-x-1],curses.color_pair(c))
+                draw_line(screen, y, line, colors)
             except curses.error:
                 pass
-
-        columns = w >= 69 or h < 3
-        width = w//3 if columns else w
-        for i,name in enumerate(NAMES):
-            x,y = (i*width,0) if columns else (0,i)
-            data = values.get(name,'Loading…')
-            if columns and h == 2 and isinstance(data,list) and len(data) == 2:
-                for j,(label,pct,reset) in enumerate(data):
-                    title = 'Fable' if label == 'Fable' else name+' '+label
-                    timer = remaining(reset)
-                    barlen = max(0,min(22,width-25))
-                    n = min(barlen,max(0,round(pct*barlen/100)))
-                    bar = '█'*n+'░'*(barlen-n)
-                    line = f'{title:<9} {pct:3.0f}% {bar} {timer}'
-                    put(j,x,line[:width-1],3 if pct>=80 else 2 if pct>=50 else 1)
-                continue
-            if not columns or h < 3:
-                brief = data if isinstance(data,str) else ' '.join(
-                    f'{k} {v:.0f}%' for k,v,_ in data)
-                put(y,x,(name+' '+brief)[:width-1],4)
-                continue
-            put(0,x,('Gemini · Antigravity' if name=='Gemini' else name)+(' …' if name in pending else ''),4)
-            if isinstance(data,str):
-                put(1,x,data[:width-1],2)
-                continue
-            for j,(label,pct,reset) in enumerate(data):
-                if j+1 >= h:
-                    break
-                bar = ''
-                if width >= 28:
-                    n = min(6,max(0,round(pct*6/100)))
-                    bar = '█'*n+'░'*(6-n)+' '
-                line = f'{label:<5}{pct:3.0f}% '+bar+remaining(reset)
-                put(j+1,x,line[:width-1],3 if pct>=80 else 2 if pct>=50 else 1)
         screen.refresh()
         key = screen.getch()
         if key in (27,ord('q')):
             return
-        if key == ord('r') and not pending:
-            deadline = 0
+        if key == ord('r'):
+            deadlines = {k: v for k, v in deadlines.items() if k in pending}
+
 
 
 if __name__ == '__main__':

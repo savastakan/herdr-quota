@@ -1,20 +1,18 @@
 id = "stakan.quota"
 name = "AI Quota"
-version = "1.2.0"
+version = "1.4.0"
 min_herdr_version = "0.9.5"
-description = "Track Claude, Fable, Codex and Gemini usage in a compact panel"
+description = "Track Claude, Fable, Codex and Gemini usage alongside Herdr, system and Slurm status"
 platforms = ["linux", "macos"]
 
 [[actions]]
 id = "show"
 title = "AI Quota"
 contexts = ["workspace"]
-command = ["sh", "-c", 'exec "$HERDR_BIN_PATH" plugin pane open --plugin stakan.quota --entrypoint dashboard']
+command = ["python3", "ai-quota"]
 
 [[panes]]
 id = "dashboard"
 title = "AI Quota"
-placement = "popup"
-width = 92
-height = 6
+placement = "split"
 command = ["python3", "quota.py"]

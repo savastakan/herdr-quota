@@ -1,13 +1,28 @@
-#!/bin/sh
-set -eu
-if [ "${HERDR_ENV:-}" != 1 ]; then
-  echo "Run this command inside Herdr." >&2
-  exit 1
-fi
-case "${1:-}" in
-  --panel)
-    herdr plugin pane open --plugin stakan.quota --entrypoint dashboard --placement split --direction down --target-pane "$HERDR_PANE_ID" --no-focus >/dev/null
-    herdr pane resize --pane "$HERDR_PANE_ID" --direction down --amount 0.40 >/dev/null ;;
-  '') exec herdr plugin pane open --plugin stakan.quota --entrypoint dashboard ;;
-  *) echo 'ai-quota [--panel]' >&2; exit 2 ;;
-esac
+#!/usr/bin/env python3
+import json
+import os
+import subprocess
+import sys
+
+if os.getenv('HERDR_ENV') != '1':
+    sys.exit('Run inside Herdr.')
+if sys.argv[1:] not in ([], ['--panel']):
+    sys.exit('Usage: ai-quota [--panel]')
+
+
+def herdr(*args):
+    cmd = [os.getenv('HERDR_BIN_PATH') or 'herdr', *args]
+    return json.loads(subprocess.check_output(cmd))['result']
+
+
+target = os.environ['HERDR_PANE_ID']
+panes = herdr('pane', 'list', '--workspace', os.environ['HERDR_WORKSPACE_ID'])['panes']
+if any(p.get('label') == 'AI Quota' and p['tab_id'] == os.environ['HERDR_TAB_ID']
+       and os.path.realpath(p.get('cwd') or '/') == os.path.dirname(os.path.realpath(__file__))
+       for p in panes):
+    sys.exit(0)
+opened = herdr('plugin', 'pane', 'open', '--plugin', 'stakan.quota',
+               '--entrypoint', 'dashboard', '--placement', 'split', '--direction',
+               'down', '--target-pane', target, '--no-focus')
+pane = opened['plugin_pane']['pane']['pane_id']
+herdr('pane', 'resize', '--pane', pane, '--direction', 'down', '--amount', '0.40')
