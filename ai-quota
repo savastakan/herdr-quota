@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+if [ "${HERDR_ENV:-}" != 1 ]; then
+  echo "Herdr içinde çalıştırın." >&2
+  exit 1
+fi
+case "${1:-}" in
+  --panel)
+    herdr plugin pane open --plugin stakan.quota --entrypoint dashboard --placement split --direction down --target-pane "$HERDR_PANE_ID" --no-focus >/dev/null
+    herdr pane resize --pane "$HERDR_PANE_ID" --direction down --amount 0.40 >/dev/null ;;
+  '') exec herdr plugin pane open --plugin stakan.quota --entrypoint dashboard ;;
+  *) echo 'ai-quota [--panel]' >&2; exit 2 ;;
+esac
