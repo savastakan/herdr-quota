@@ -34,6 +34,14 @@ Focus the panel to press <kbd>r</kbd> for a refresh or <kbd>q</kbd> / <kbd>Esc</
 
 **Top row** · Each percentage shows quota **used**. The time after the slash is the countdown to reset. Narrow terminals hide timers first.
 
+`5h:n/a` means Claude did not report a five-hour window, not zero usage.
+`OmO` marks a more complete snapshot from the default OmO Anthropic account
+(less than ten minutes old); it replaces the whole Claude reading, never
+mixing accounts. A `*` marks an earlier reading retained during a temporary
+fetch error, for up to ten minutes or until reset. `Verify: agy usage` means
+Google requires account verification: run `agy usage` in your terminal,
+follow the browser instructions and press `r` in the panel.
+
 **Bottom row** · Fields appear as space permits. With only one usable line, the two rows alternate every five seconds. Herdr reserves at least 10% of the split, including borders.
 
 | Example | Meaning | Refresh |

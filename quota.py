@@ -65,7 +65,51 @@ def gemini_usage(data):
     return parse('Gemini', {'usage':usage}) if usage else 'No quota data. Run agy usage'
 
 
+def gemini_error(stderr):
+    message = stderr.lower()
+    if b'verify your account' in message:
+        return 'Verify: agy usage'
+    if b'not logged in' in message or b'sign in' in message:
+        return 'Run agy login'
+    return 'Run agy usage'
+
+
+def omo_claude(account, now):
+    if not 0 <= now - account.get('updatedAt', 0) / 1000 < 600:
+        return None
+    usage = {}
+    for window in account.get('windows', []):
+        key = window.get('id')
+        if key == 'claude:7d_fable':
+            usage['extraRateWindows'] = [{'id': key, 'window': window}]
+        elif key in ('claude:5h', 'claude:7d'):
+            usage['primary' if key == 'claude:5h' else 'secondary'] = window
+    data = parse('Claude', {'usage': usage})
+    if isinstance(data, list):
+        return [row for row in data if row[2] is None or row[2] > now] or None
+    return None
+
+
 def fetch(name):
+    live = fetch_cli(name)
+    if name != 'Claude':
+        return live
+    labels = set() if isinstance(live, str) else {row[0] for row in live}
+    if '5h' in labels or 'Fable' in labels:
+        return live
+    try:
+        path = os.path.expanduser('~/.omo/agent/subscription-usage.json')
+        with open(path, encoding='utf-8') as source:
+            account = json.load(source)['accounts']['anthropic-subscription/default']
+        cached = omo_claude(account, time.time())
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return live
+    if cached and labels < {row[0] for row in cached}:
+        return [('OmO ' + cached[0][0], *cached[0][1:]), *cached[1:]]
+    return live
+
+
+def fetch_cli(name):
     try:
         if name == 'Gemini':
             agy = shutil.which('agy') or os.path.expanduser('~/.local/bin/agy')
@@ -73,7 +117,7 @@ def fetch(name):
                                capture_output=True, timeout=60,
                                env=dict(os.environ, AGY_CLI_DISABLE_AUTO_UPDATE='true'))
             if p.returncode or not p.stdout.strip():
-                return 'Run agy usage'
+                return gemini_error(p.stderr)
             return gemini_usage(json.loads(p.stdout))
         p = subprocess.run([CLI, 'usage', '--provider', name.lower(), '--format',
                             'json', '--json-only'], capture_output=True, timeout=35)
@@ -100,9 +144,12 @@ def quota_line(values, width):
             data = values.get(name, '…')
             title = name if mode < 3 else name[:2]
             if isinstance(data, str):
-                parts.append(title + ' ' + (data if mode < 2 else '…' if data == '…' else 'n/a'))
+                short = 'verify' if data == 'Verify: agy usage' else '…' if data == '…' else 'n/a'
+                parts.append(title + ' ' + (data if mode < 2 else short))
                 continue
             windows = []
+            if name == 'Claude' and not any(label.rstrip('*').endswith('5h') for label, _, _ in data):
+                windows.append('5h:n/a' if mode < 3 else '5:?')
             for label, pct, reset in data:
                 timer = remaining(reset).replace(' ', '') if mode == 0 else ''
                 key = label if mode < 3 else label[:1]
@@ -195,7 +242,7 @@ def dashboard(screen):
     pool = ThreadPoolExecutor(7)
     tasks = {name: (120, fetch, (name,)) for name in NAMES}
     tasks.update(system=(15, overview.snapshot, ()), slurm=(60, overview.jobs, ()))
-    pending, values, deadlines = {}, {}, {}
+    pending, values, deadlines, last_ok = {}, {}, {}, {}
     if overview.truba_host():
         for cluster in ('cuda', 'arf'):
             tasks[cluster] = (60, overview.cluster_nodes, (cluster,))
@@ -209,7 +256,18 @@ def dashboard(screen):
         for name, task in list(pending.items()):
             if task.done():
                 try:
-                    values[name] = task.result()
+                    value = task.result()
+                    if name in NAMES and isinstance(value, list):
+                        last_ok[name] = now
+                    elif (value in ('Request timed out', 'Unable to fetch usage')
+                          and name in last_ok and now - last_ok[name] < 600):
+                        previous = values.get(name)
+                        if isinstance(previous, list):
+                            now_wall = time.time()
+                            value = [(label.rstrip('*') + '*', pct, reset)
+                                     for label, pct, reset in previous
+                                     if reset and reset > now_wall] or value
+                    values[name] = value
                 except Exception:
                     values[name] = [('System', 'n/a')] if name == 'system' else 'n/a'
                 del pending[name]
