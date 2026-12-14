@@ -42,7 +42,7 @@ fetch error, for up to ten minutes or until reset. `Verify: agy usage` means
 Google requires account verification: run `agy usage` in your terminal,
 follow the browser instructions and press `r` in the panel.
 
-**Bottom row** · Fields appear as space permits. With only one usable line, the two rows alternate every five seconds. Herdr reserves at least 10% of the split, including borders.
+**Bottom row** · Fields appear as space permits. With only one usable line, the two rows alternate every five seconds. Stock Herdr reserves at least 10% of the split, including borders. See the [optional compact layout](#optional-compact-layout) to remove the extra space.
 
 | Example | Meaning | Refresh |
 | --- | --- | --- |
@@ -79,6 +79,36 @@ herdr plugin link "$PWD"
 ```
 
 Run `python3 quota.py --once` to check live usage once. The plugin relies on the provider CLIs for authentication and does not save quota data to disk.
+
+## Optional compact layout
+
+The [Herdr 0.9.5 patch](docs/herdr-0.9.5-compact.patch) gives AI Quota
+two content rows and two border rows when the panel opens. In a 50-row
+workspace this leaves 46 rows for the main terminal instead of 45. It
+only changes downward resize requests for `stakan.quota`'s `dashboard`.
+Installing the plugin alone does not modify Herdr.
+
+From the root of this plugin checkout, set `HERDR_SRC` to a clean Herdr
+`v0.9.5` source checkout with its Rust and Zig build prerequisites installed:
+
+```sh
+HERDR_SRC=/path/to/herdr
+PATCH="$PWD/docs/herdr-0.9.5-compact.patch"
+(
+  set -e
+  cd "$HERDR_SRC"
+  git apply --check "$PATCH"
+  git apply "$PATCH"
+  cargo test --locked --bin herdr -- quota_panel_fits_two_content_rows
+  cargo build --locked --release --bin herdr
+)
+```
+
+Use the resulting `target/release/herdr` (or `$CARGO_TARGET_DIR/release/herdr`)
+to start a **new server session**, then open AI Quota. An already running
+server keeps its old layout. The split stores a ratio, so reopen the panel
+after a large terminal resize to fit it again. To revert the source change,
+run `git -C "$HERDR_SRC" apply -R "$PATCH"` and use the original Herdr binary.
 
 ## Uninstall
 

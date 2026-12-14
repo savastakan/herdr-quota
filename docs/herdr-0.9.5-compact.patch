@@ -1,0 +1,94 @@
+diff --git a/src/app/api/panes.rs b/src/app/api/panes.rs
+index b5f3baf6..694f70d9 100644
+--- a/src/app/api/panes.rs
++++ b/src/app/api/panes.rs
+@@ -739,12 +739,24 @@ impl App {
+             .min(0.5);
+         let direction: NavDirection = params.direction.into();
+         let area = self.state.view.terminal_area;
++        // The dashboard requests a downward resize after opening its split.
++        let compact_quota = matches!(direction, NavDirection::Down)
++            && amount > 0.0
++            && self.state.plugin_panes.get(&pane_id).is_some_and(|pane| {
++                pane.plugin_id == "stakan.quota" && pane.entrypoint == "dashboard"
++            });
+         let changed = self
+             .state
+             .workspaces
+             .get_mut(ws_idx)
+             .and_then(|ws| ws.tabs.get_mut(tab_idx))
+-            .is_some_and(|tab| tab.layout.resize_pane(pane_id, direction, amount, area));
++            .is_some_and(|tab| {
++                if compact_quota {
++                    tab.layout.fit_bottom_rows(pane_id, 4, area)
++                } else {
++                    tab.layout.resize_pane(pane_id, direction, amount, area)
++                }
++            });
+         if changed {
+             self.schedule_session_save();
+         }
+diff --git a/src/layout.rs b/src/layout.rs
+index aaa207ae..fea5e6b0 100644
+--- a/src/layout.rs
++++ b/src/layout.rs
+@@ -323,6 +323,35 @@ impl TileLayout {
+         }
+     }
+
++    /// Fit a bottom leaf without relaxing the normal split limits for other panes.
++    pub(crate) fn fit_bottom_rows(&mut self, pane: PaneId, rows: u16, area: Rect) -> bool {
++        fn fit(node: &mut Node, pane: PaneId, rows: u16, area: Rect) -> bool {
++            let Node::Split {
++                direction,
++                ratio,
++                first,
++                second,
++            } = node
++            else {
++                return false;
++            };
++            if *direction == Direction::Vertical
++                && matches!(second.as_ref(), Node::Pane(id) if *id == pane)
++            {
++                if rows == 0 || area.height < rows.saturating_add(4) {
++                    return false;
++                }
++                let target = f32::from(area.height - rows) / f32::from(area.height);
++                let changed = *ratio != target;
++                *ratio = target;
++                return changed;
++            }
++            let (a, b) = split_rect(area, *direction, *ratio);
++            fit(first, pane, rows, a) || fit(second, pane, rows, b)
++        }
++        fit(&mut self.root, pane, rows, area)
++    }
++
+     pub fn resize_pane(
+         &mut self,
+         pane_id: PaneId,
+@@ -722,6 +751,23 @@ fn split_rect(area: Rect, direction: Direction, ratio: f32) -> (Rect, Rect) {
+ mod tests {
+     use super::*;
+
++    #[test]
++    fn quota_panel_fits_two_content_rows_without_changing_other_splits() {
++        let (mut layout, root) = TileLayout::new();
++        let area = Rect::new(0, 0, 173, 50);
++        let side = layout.split_pane(root, Direction::Horizontal, 0.5).unwrap();
++        let panel = layout.split_pane(root, Direction::Vertical, 0.5).unwrap();
++        assert!(layout.fit_bottom_rows(panel, 4, area));
++        assert!(!layout.fit_bottom_rows(panel, 4, area));
++        assert!(!layout.fit_bottom_rows(side, 4, area));
++        assert_eq!(layout.focused(), root);
++        let panes = layout.panes(area);
++        assert_eq!(panes[0].rect.height, 46);
++        assert_eq!(panes[1].rect.height, 4);
++        assert_eq!(panes[2].rect.height, 50);
++        assert_eq!(layout.splits(area)[1].pos, 46);
++    }
++
+     #[test]
+     fn split_paths_preserve_preorder_geometry_and_resize_targets() {
+         let ids = [
