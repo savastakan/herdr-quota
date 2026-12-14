@@ -15,6 +15,8 @@ def herdr(*args):
     return json.loads(subprocess.check_output(cmd))['result']
 
 
+if os.getenv('HERDR_PLUGIN_EVENT') == 'startup' and not os.getenv('HERDR_PANE_ID'):
+    sys.exit(0)  # Herdr started without a workspace: nothing to attach to yet
 target = os.environ['HERDR_PANE_ID']
 panes = herdr('pane', 'list', '--workspace', os.environ['HERDR_WORKSPACE_ID'])['panes']
 if any(p.get('label') == 'AI Quota' and p['tab_id'] == os.environ['HERDR_TAB_ID']

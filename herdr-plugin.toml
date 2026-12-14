@@ -1,9 +1,12 @@
 id = "stakan.quota"
 name = "AI Quota"
-version = "1.4.0"
+version = "1.5.0"
 min_herdr_version = "0.9.5"
 description = "Track Claude, Fable, Codex and Gemini usage alongside Herdr, system and Slurm status"
 platforms = ["linux", "macos"]
+
+[[startup]]
+command = ["python3", "ai-quota"]
 
 [[actions]]
 id = "show"
