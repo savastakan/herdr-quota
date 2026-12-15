@@ -26,13 +26,13 @@ You can also select **AI Quota** from Herdr’s actions. Running the action agai
 | Claude and Codex | Install the [CodexBar CLI](https://github.com/steipete/CodexBar/blob/main/docs/cli.md) and sign in to the providers you use. Fable appears when Claude reports a separate quota. |
 | Gemini | Install the [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/), sign in and check that `agy usage --json` returns the Gemini Models group. |
 
-Focus the panel to press <kbd>r</kbd> for a refresh or <kbd>q</kbd> / <kbd>Esc</kbd> to close it.
+Focus the panel to press <kbd>r</kbd> for a refresh, <kbd>t</kbd> to step through views on a narrow terminal, or <kbd>q</kbd> / <kbd>Esc</kbd> to close it.
 
 ## Reading the panel
 
 ![Codex 5h at 75 percent resets in 2 hours 16 minutes. Nine of 35 H200 servers and zero of 24 H100 servers are idle.](docs/guide.png)
 
-**Top row** · Each percentage shows quota **used**. The time after the slash is the countdown to reset. Narrow terminals hide timers first.
+**Top row** · Each percentage shows quota **used**. After the slash comes the reset in local time: a clock time if it is less than 24 hours away (`16:45`), otherwise a date (`21Dec`). Wide terminals put the countdown in front, as in `7d:36%/5d16h(21Dec 15:00)`. Narrow terminals hide resets first.
 
 `5h:n/a` means Claude did not report a five-hour window, not zero usage.
 `OmO` marks a more complete snapshot from the default OmO Anthropic account
@@ -42,11 +42,32 @@ fetch error, for up to ten minutes or until reset. `Verify: agy usage` means
 Google requires account verification: run `agy usage` in your terminal,
 follow the browser instructions and press `r` in the panel.
 
-**Bottom row** · Fields appear as space permits. With only one usable line, the two rows alternate every five seconds. Stock Herdr reserves at least 10% of the split, including borders. See the [optional compact layout](#optional-compact-layout) to remove the extra space.
+**Right column** · `Today  Codex 2.1M $1.50` above `All  Codex 8M $6.20`
+means 2.1 million tokens today (local calendar day), 8 million across available
+local history including today. Dollars are **estimated API equivalents**, not
+subscription charges, account balances or invoices. K/M/B are decimal units.
+`↳Fable` is already included in Claude. Counts include reported cache tokens.
+`$?` means pricing is incomplete, `n/a` means no reading, and `*` on a usage
+label marks a pending or unavailable source. Missing or incompatible local
+records are skipped. These figures are not account-wide quota counters.
+
+The panel groups requests by model family, including calls via other providers
+such as Copilot. It reads native Claude and Codex history via CodexBar
+(`cost --period all --provider-native-only`, tested with 0.87.0) every 120 s.
+Every 30 s it checks Pi and OmO session logs (deduplicating copied messages)
+and Antigravity CLI conversation databases (tested with 1.5.30). The latter
+use an internal format that may change; estimates use matching per-million
+model prices from the local OmO `models-store.json` when available.
+No prompts or responses are sent to a model for this calculation.
+
+**Bottom left** · Host status stays below quota. On smaller screens the right
+column uses Cl, ↳F, Co and Ge. When both columns cannot fit, press `t` to
+step through the usage pages and back to status. Nothing rotates automatically.
+Stock Herdr reserves at least 10% of the split, including borders. See the [optional compact layout](#optional-compact-layout) to remove the extra space.
 
 | Example | Meaning | Refresh |
 | --- | --- | --- |
-| `Codex 5h:75%/2h16m` | 75% of the five-hour quota used, 2 hours and 16 minutes until reset | 120 s |
+| `Codex 5h:75%/16:45 7d:82%/20Dec` | 75% of the five-hour quota used, resets at 16:45; 82% of the weekly quota used, resets on 20 December | 120 s |
 | `TRUBA H200:9/35` | 9 fully idle H200 servers out of 35 reported | 60 s |
 | `Jobs 2 running` | Two of your jobs are running on the local Slurm cluster | 60 s |
 | `CPU 4% · RAM 10% · Disk 49%` | Host CPU and RAM usage on Linux, plus home filesystem usage | 15 s |

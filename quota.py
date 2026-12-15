@@ -1,5 +1,7 @@
 import re
 import overview
+import meter
+import usage_view
 import curses
 import json
 import os
@@ -8,7 +10,8 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import date, datetime
+from pathlib import Path
 
 NAMES = ('Claude', 'Codex', 'Gemini')
 CLI = shutil.which('codexbar') or os.path.expanduser('~/.local/bin/codexbar')
@@ -137,23 +140,39 @@ def remaining(reset):
     return f'{m//1440}d {m//60%24}h' if m >= 1440 else f'{m//60}h {m%60:02}m'
 
 
+def reset_at(reset, clock=False):
+    if not reset:
+        return ''
+    when = datetime.fromtimestamp(reset)
+    if reset - time.time() < 86400:
+        return f'{when:%H:%M}'
+    return f'{when.day}{when:%b}' + (f' {when:%H:%M}' if clock else '')
+
+
+def reset_text(reset, mode):
+    if not reset or mode > 2:
+        return ''
+    if mode == 2:
+        return '/' + reset_at(reset)
+    return f"/{remaining(reset).replace(' ', '')}({reset_at(reset, clock=mode == 0)})"
+
+
 def quota_line(values, width):
-    for mode in range(4):
+    for mode in range(6):
         parts = []
         for name in NAMES:
             data = values.get(name, '…')
-            title = name if mode < 3 else name[:2]
+            title = name if mode < 5 else name[:2]
             if isinstance(data, str):
                 short = 'verify' if data == 'Verify: agy usage' else '…' if data == '…' else 'n/a'
-                parts.append(title + ' ' + (data if mode < 2 else short))
+                parts.append(title + ' ' + (data if mode < 4 else short))
                 continue
             windows = []
             if name == 'Claude' and not any(label.rstrip('*').endswith('5h') for label, _, _ in data):
-                windows.append('5h:n/a' if mode < 3 else '5:?')
+                windows.append('5h:n/a' if mode < 5 else '5:?')
             for label, pct, reset in data:
-                timer = remaining(reset).replace(' ', '') if mode == 0 else ''
-                key = label if mode < 3 else label[:1]
-                windows.append(f'{key}:{pct:.0f}%' + (f'/{timer}' if timer else ''))
+                key = label if mode < 5 else label[:1]
+                windows.append(f'{key}:{pct:.0f}%' + reset_text(reset, mode))
             parts.append(title + ' ' + ' '.join(windows))
         line = ' | '.join(parts)
         if len(line) <= width:
@@ -182,15 +201,16 @@ def status_line(values, width):
         part = f'{label} {value}'.strip()
         if len(part) > 24:
             part = part[:23] + '…'
-        if len(' | '.join(parts + [part])) <= width:
+        if len(' '.join(parts + [part])) <= width:
             parts.append(part)
-    return ' | '.join(parts)
+    spaced = ' | '.join(parts)
+    return spaced if len(spaced) <= width else ' '.join(parts)
 
 
 GREEN, YELLOW, RED, CYAN = range(1, 5)
 TOKENS = re.compile(
     r'\d+%|\d+/\d+|\b(?:Claude|Codex|Gemini|Cl|Co|Ge|Fable|TRUBA|CPU|RAM|Disk|Jobs|Load|'
-    r'working|running|done|blocked|pending|idle|unknown|n/a)\b|[?|…]'
+    r'Today|All|Tok|USD|F|working|running|done|blocked|pending|idle|unknown|n/a)\b|[?|…]'
 )
 
 
@@ -239,14 +259,19 @@ def dashboard(screen):
                                    curses.COLOR_RED, curses.COLOR_CYAN), 1):
             curses.init_pair(i, color, -1)
     screen.timeout(500)
-    pool = ThreadPoolExecutor(7)
+    pool = ThreadPoolExecutor(10)
     tasks = {name: (120, fetch, (name,)) for name in NAMES}
+    tasks['local'] = (30, meter.LocalHistory(Path.home()).read, ())
+    for name in ('Claude', 'Codex'):
+        tasks['native' + name] = (120, meter.native, (CLI, name))
     tasks.update(system=(15, overview.snapshot, ()), slurm=(60, overview.jobs, ()))
     pending, values, deadlines, last_ok = {}, {}, {}, {}
     if overview.truba_host():
         for cluster in ('cuda', 'arf'):
             tasks[cluster] = (60, overview.cluster_nodes, (cluster,))
             values[cluster] = {}
+    page_key = None
+    page = 0
     while True:
         now = time.monotonic()
         for name, (interval, func, args) in tasks.items():
@@ -255,6 +280,8 @@ def dashboard(screen):
                 deadlines[name] = now + interval
         for name, task in list(pending.items()):
             if task.done():
+                if name in ('local', 'nativeClaude', 'nativeCodex'):
+                    page_key = None
                 try:
                     value = task.result()
                     if name in NAMES and isinstance(value, list):
@@ -267,15 +294,27 @@ def dashboard(screen):
                             value = [(label.rstrip('*') + '*', pct, reset)
                                      for label, pct, reset in previous
                                      if reset and reset > now_wall] or value
-                    values[name] = value
+                    values[name] = 'n/a' if value is None else value
                 except Exception:
                     values[name] = [('System', 'n/a')] if name == 'system' else 'n/a'
                 del pending[name]
         screen.erase()
         h,w = screen.getmaxyx()
-        lines = [quota_line(values, w), status_line(values, w)]
-        if h == 1:
-            lines = [lines[int(now // 5) % 2]]
+        new_key = (w, h, date.today())
+        if new_key != page_key:
+            right = usage_view.columns(usage_view.readings(values), w) if h >= 2 else []
+            pages = [] if right else usage_view.pages(values, w)
+            page_key = new_key
+        left = w - len(right[0]) - 3 if right else w
+        top, status = quota_line(values, left), status_line(values, left)
+        if right:
+            lines = [f'{text:<{left}} │ {usage}' for text, usage in zip((top, status), right)]
+        elif h == 1:
+            views = [top, status, *pages]
+            lines = [views[page % len(views)]]
+        else:
+            views = [status, *pages]
+            lines = [top, views[page % len(views)]]
         for y, line in enumerate(lines):
             try:
                 draw_line(screen, y, line, colors)
@@ -285,6 +324,8 @@ def dashboard(screen):
         key = screen.getch()
         if key in (27,ord('q')):
             return
+        if key == ord('t'):
+            page += 1
         if key == ord('r'):
             deadlines = {k: v for k, v in deadlines.items() if k in pending}
 
@@ -292,8 +333,16 @@ def dashboard(screen):
 
 if __name__ == '__main__':
     if '--once' in sys.argv:
-        with ThreadPoolExecutor(3) as pool:
+        with ThreadPoolExecutor(6) as pool:
+            reads = {'native' + name: pool.submit(meter.native, CLI, name)
+                     for name in ('Claude', 'Codex')}
+            reads['local'] = pool.submit(meter.LocalHistory(Path.home()).read)
             for name, data in zip(NAMES,pool.map(fetch,NAMES)):
                 print(name,data)
+            usage = {}
+            for key, task in reads.items():
+                rows = task.result()
+                usage[key] = rows if rows is not None else 'n/a'
+            print(*usage_view.pages(usage, 240), sep='\n')
     else:
         curses.wrapper(dashboard)

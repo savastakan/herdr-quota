@@ -1,4 +1,6 @@
 import unittest
+from datetime import datetime
+from unittest.mock import patch
 
 from quota import gemini_error, gemini_usage, omo_claude, parse, quota_line
 
@@ -8,6 +10,20 @@ class QuotaTests(unittest.TestCase):
         line = quota_line({'Claude': [('7d', 7, None)]}, 150)
         self.assertIn('5h:n/a', line)
         self.assertIn('7d:7%', line)
+
+    def test_reset_dates_shrink_with_the_terminal(self):
+        now = datetime(2026, 12, 15, 22, 0).timestamp()
+        values = {
+            'Claude': [('5h', 10, datetime(2026, 12, 16, 1, 30).timestamp()),
+                       ('7d', 36, datetime(2026, 12, 21, 15, 0).timestamp())],
+            'Codex': [('7d', 82, None)], 'Gemini': 'No quota data'}
+        with patch('quota.time.time', return_value=now):
+            wide = quota_line(values, 200)
+            dates = quota_line(values, 75)
+            bare = quota_line(values, 65)
+        self.assertIn('5h:10%/3h30m(01:30) 7d:36%/5d17h(21Dec 15:00)', wide)
+        self.assertIn('5h:10%/01:30 7d:36%/21Dec | Codex 7d:82% |', dates)
+        self.assertIn('5h:10% 7d:36% |', bare)
 
     def test_verification_is_actionable_without_leaking_link(self):
         error = gemini_error(b'Please verify your account in your browser: https://private')
