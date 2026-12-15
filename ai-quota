@@ -15,12 +15,27 @@ def herdr(*args):
     return json.loads(subprocess.check_output(cmd))['result']
 
 
+def runs_dashboard(pane_id):
+    # A restored session brings back the label and cwd but only a shell, so
+    # check that the dashboard process is actually running in the pane.
+    try:
+        info = herdr('pane', 'process-info', '--pane', pane_id)['process_info']
+    except (subprocess.CalledProcessError, KeyError, ValueError):
+        return True
+    return any('quota.py' in (proc.get('cmdline') or ' '.join(proc.get('argv') or []))
+               for proc in info.get('foreground_processes') or [])
+
+
 target = os.environ['HERDR_PANE_ID']
+here = os.path.dirname(os.path.realpath(__file__))
 panes = herdr('pane', 'list', '--workspace', os.environ['HERDR_WORKSPACE_ID'])['panes']
-if any(p.get('label') == 'AI Quota' and p['tab_id'] == os.environ['HERDR_TAB_ID']
-       and os.path.realpath(p.get('cwd') or '/') == os.path.dirname(os.path.realpath(__file__))
-       for p in panes):
-    sys.exit(0)
+for p in panes:
+    if (p.get('label') == 'AI Quota' and p['tab_id'] == os.environ['HERDR_TAB_ID']
+            and os.path.realpath(p.get('cwd') or '/') == here):
+        if runs_dashboard(p['pane_id']):
+            sys.exit(0)
+        if p['pane_id'] != target:
+            herdr('pane', 'close', p['pane_id'])
 opened = herdr('plugin', 'pane', 'open', '--plugin', 'stakan.quota',
                '--entrypoint', 'dashboard', '--placement', 'split', '--direction',
                'down', '--target-pane', target, '--no-focus')
