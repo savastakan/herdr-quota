@@ -6,7 +6,7 @@ See AI quota usage, reset times and idle TRUBA GPU servers in two lines at the b
 
 *Illustration with sample values. The TRUBA section appears on supported ARF and CUDA login hosts.*
 
-[Quick start](#quick-start) · [Reading the panel](#reading-the-panel) · [TRUBA](#truba) · [Local development](#local-development)
+[Quick start](#quick-start) · [Open at startup](#open-at-startup) · [Reading the panel](#reading-the-panel) · [TRUBA](#truba) · [Local development](#local-development)
 
 ## Quick start
 
@@ -27,6 +27,31 @@ You can also select **AI Quota** from Herdr’s actions. Running the action agai
 | Gemini | Install the [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/), sign in and check that `agy usage --json` returns the Gemini Models group. |
 
 Focus the panel to press <kbd>r</kbd> for a refresh, <kbd>t</kbd> to step through views on a narrow terminal, or <kbd>q</kbd> / <kbd>Esc</kbd> to close it.
+
+## Open at startup
+
+From version 1.5.0 the panel opens by itself every time the Herdr server starts. There is nothing to configure.
+
+Already installed? Run `herdr plugin update stakan.quota`. The change takes effect the next time the server starts.
+
+How it works:
+
+1. `herdr-plugin.toml` declares a startup hook that runs the same launcher as the **AI Quota** action.
+
+   ```toml
+   [[startup]]
+   command = ["python3", "ai-quota"]
+   ```
+
+2. Herdr runs startup hooks once, after it has restored the session and its API is ready. The launcher receives `HERDR_PLUGIN_EVENT=startup` and the active workspace in `HERDR_WORKSPACE_ID`, `HERDR_TAB_ID` and `HERDR_PANE_ID`.
+3. `ai-quota` opens the panel as a split below the focused pane of the active tab, without taking keyboard focus. If the panel is already running in that tab, it leaves it alone; if the restored panel holds only a shell, it replaces it. If Herdr starts with no workspace, it exits quietly.
+
+Things to know:
+
+- The Herdr server keeps running in the background. Closing and reopening the Herdr window does not restart it, so the panel simply stays where it was. The hook runs when the server itself starts, for example after a reboot or `herdr server stop`.
+- Only the active workspace gets the panel. Use the **AI Quota** action in other workspaces and tabs.
+- Check a run with `herdr plugin log list --plugin stakan.quota`.
+- Close the panel with <kbd>q</kbd>. `herdr plugin disable stakan.quota` turns off the whole plugin, including the startup hook.
 
 ## Reading the panel
 

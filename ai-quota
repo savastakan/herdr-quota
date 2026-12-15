@@ -28,6 +28,8 @@ def runs_dashboard(pane_id):
                for proc in info.get('foreground_processes') or [])
 
 
+if os.getenv('HERDR_PLUGIN_EVENT') == 'startup' and not os.getenv('HERDR_PANE_ID'):
+    sys.exit(0)  # Herdr started without a workspace: nothing to attach to yet
 target = os.environ['HERDR_PANE_ID']
 here = os.path.dirname(os.path.realpath(__file__))
 # Herdr runs actions in the background, so a client attach and a new shell can
