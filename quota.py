@@ -3,17 +3,27 @@ import overview
 import meter
 import usage_view
 import curses
+import fcntl
 import json
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
 from pathlib import Path
 
 NAMES = ('Claude', 'Codex', 'Gemini')
+POLL_INTERVAL = {'Claude': 240, 'Codex': 120, 'Gemini': 120}
+CACHE_TTL = {'Claude': 210, 'Codex': 105, 'Gemini': 105}
+RATE_LIMIT_BACKOFF = 300
+RETENTION_SECONDS = 600
+WEEKLY_RETENTION_SECONDS = 3600
+WINDOW_ORDER = {'5h': 0, '7d': 1, '24h': 1, 'Fable': 2}
+TRANSIENT_ERRORS = ('Request timed out', 'Unable to fetch usage')
+RATE_LIMIT_TERMS = ('429', 'rate limit', 'rate_limit', 'rate-limit', 'too many', 'cooldown')
 CLI = shutil.which('codexbar') or os.path.expanduser('~/.local/bin/codexbar')
 
 
@@ -26,11 +36,12 @@ def parse(name, data):
         ) else 'Unable to fetch usage'
     result = []
     usage = row.get('usage') or {}
-    windows = [(key, usage.get(key) or {}) for key in ('primary','secondary','tertiary')]
+    labels = row.get('rateWindowLabels') or {}
+    windows = [(key, usage.get(key) or {}) for key in ('primary', 'secondary', 'tertiary')]
     if name == 'Claude':
         for extra in usage.get('extraRateWindows') or []:
             if 'fable' in (str(extra.get('id')) + str(extra.get('title'))).lower():
-                windows.append(('Fable', extra.get('window') or {}))
+                windows.append(('Fable', extra.get('window') or extra))
     for i, (key, item) in enumerate(windows):
         percent = item.get('usedPercent')
         if not isinstance(percent, (float, int)):
@@ -40,7 +51,10 @@ def parse(name, data):
         if key == 'Fable':
             label = key
         elif i == 2:
-            continue
+            if name == 'Claude' and 'fable' in str(labels.get('tertiary', '')).lower():
+                label = 'Fable'
+            else:
+                continue
         reset = None
         if item.get('resetsAt'):
             try:
@@ -48,6 +62,11 @@ def parse(name, data):
             except ValueError:
                 pass
         result.append((label, percent, reset))
+    if name == 'Claude' and result and not any(item[0] == 'Fable' for item in result):
+        if any(entry.get('id') == 'claude-model-breakdown'
+               for section in usage.get('details') or []
+               for entry in section.get('rows') or []):
+            result.append(('Fable', None, None))
     return result or 'No quota data'
 
 
@@ -93,44 +112,264 @@ def omo_claude(account, now):
     return None
 
 
-def fetch(name):
-    live = fetch_cli(name)
+def is_rate_limited(text):
+    lower = str(text or '').lower()
+    return any(term in lower for term in RATE_LIMIT_TERMS)
+
+
+def base_label(label):
+    text = label.rstrip('*')
+    return text[4:] if text.startswith('OmO ') else text
+
+
+def is_omo_rows(rows):
+    return isinstance(rows, list) and bool(rows) and rows[0][0].startswith('OmO ')
+
+
+def retention_for(key, max_age=None):
+    if max_age is not None:
+        return max_age
+    return WEEKLY_RETENTION_SECONDS if key in ('7d', 'Fable') else RETENTION_SECONDS
+
+
+def format_retained(windows, omo, now, max_age=None):
+    items = []
+    for key, (pct, reset, seen_at) in windows.items():
+        limit = retention_for(key, max_age)
+        if reset is not None and reset > now and 0 <= now - seen_at < limit:
+            items.append((key, pct, reset))
+    items.sort(key=lambda row: (WINDOW_ORDER.get(row[0], 9), row[0]))
+    if not items:
+        return None
+    rows = [(key + '*', pct, reset) for key, pct, reset in items]
+    if omo:
+        rows[0] = ('OmO ' + rows[0][0], rows[0][1], rows[0][2])
+    return rows
+
+
+def retain_windows(state, current, now, max_age=None):
+    prev_omo = bool((state or {}).get('omo'))
+    prev_windows = dict((state or {}).get('windows') or {})
+
+    if isinstance(current, list):
+        cur_omo = is_omo_rows(current)
+        merged = dict(prev_windows) if cur_omo == prev_omo else {}
+        display = {}
+        missing = {}
+        for label, pct, reset in current:
+            key = base_label(label)
+            if pct is None:
+                missing[key] = (key, None, None)
+                continue
+            stale = label.endswith('*')
+            display[key] = (key + '*' if stale else key, pct, reset)
+            if not stale:
+                merged[key] = [pct, reset, now]
+        for key, (pct, reset, seen_at) in list(merged.items()):
+            if key in display:
+                continue
+            limit = retention_for(key, max_age)
+            if reset is not None and reset > now and 0 <= now - seen_at < limit:
+                display[key] = (key + '*', pct, reset)
+            else:
+                merged.pop(key, None)
+        for key, row in missing.items():
+            if key not in display:
+                display[key] = row
+        ordered = [display[k] for k in sorted(display, key=lambda k: (WINDOW_ORDER.get(k, 9), k))]
+        if cur_omo and ordered:
+            ordered[0] = ('OmO ' + ordered[0][0], ordered[0][1], ordered[0][2])
+        return ordered, {'omo': cur_omo, 'windows': merged}
+
+    if current in TRANSIENT_ERRORS:
+        retained = format_retained(prev_windows, prev_omo, now, max_age)
+        if retained:
+            return retained, {'omo': prev_omo, 'windows': prev_windows}
+    return current, {'omo': False, 'windows': {}}
+
+
+def cache_dir():
+    candidates = [
+        Path(os.getenv('XDG_CACHE_HOME') or (Path.home() / '.cache')) / 'herdr-quota',
+        Path(os.getenv('XDG_RUNTIME_DIR') or tempfile.gettempdir()) / f'herdr-quota-{os.getuid()}',
+    ]
+    for path in candidates:
+        try:
+            path.mkdir(mode=0o700, parents=True, exist_ok=True)
+            info = path.lstat()
+            if path.is_symlink() or info.st_uid != os.getuid():
+                continue
+            os.chmod(path, 0o700)
+            return path
+        except OSError:
+            continue
+    return None
+
+
+def load_cache(path):
+    try:
+        return json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def save_cache(path, payload):
+    tmp = path.with_name(f'{path.name}.{os.getpid()}.tmp')
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+            json.dump(payload, handle)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+
+
+def valid_cached_rows(rows, state, now, max_age=None):
+    windows = (state or {}).get('windows') or {}
+    omo = bool((state or {}).get('omo'))
+    out = []
+    for label, pct, reset in rows:
+        if pct is not None and label.endswith('*'):
+            key = base_label(label)
+            info = windows.get(key)
+            seen_at = info[2] if info else 0
+            limit = retention_for(key, max_age)
+            if reset is None or reset <= now or not 0 <= now - seen_at < limit:
+                continue
+        out.append((label, pct, reset))
+    if omo and out and not out[0][0].startswith('OmO '):
+        out[0] = ('OmO ' + out[0][0], out[0][1], out[0][2])
+    return out
+
+
+def fetch_status(name, *, allow_cli_fallback=False):
+    live, limited = fetch_cli_status(name, allow_cli_fallback=allow_cli_fallback)
     if name != 'Claude':
-        return live
-    labels = set() if isinstance(live, str) else {row[0] for row in live}
-    if '5h' in labels or 'Fable' in labels:
-        return live
+        return live, limited
+    labels = set() if isinstance(live, str) else {row[0] for row in live if row[1] is not None}
+    if '5h' in labels and 'Fable' in labels:
+        return live, limited
     try:
         path = os.path.expanduser('~/.omo/agent/subscription-usage.json')
         with open(path, encoding='utf-8') as source:
             account = json.load(source)['accounts']['anthropic-subscription/default']
         cached = omo_claude(account, time.time())
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return live
+        return live, limited
     if cached and labels < {row[0] for row in cached}:
-        return [('OmO ' + cached[0][0], *cached[0][1:]), *cached[1:]]
-    return live
+        return [('OmO ' + cached[0][0], *cached[0][1:]), *cached[1:]], limited
+    return live, limited
 
 
-def fetch_cli(name):
+def fetch(name):
+    return fetch_status(name)[0]
+
+
+def fetch_shared(name, *, force=False, cache_root=None):
+    root = cache_root if cache_root is not None else cache_dir()
+    if root is None:
+        return fetch(name)
+    lock_path = root / f'{name.lower()}.lock'
+    data_path = root / f'{name.lower()}.json'
+    try:
+        lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    except OSError:
+        return fetch(name)
+    with os.fdopen(lock_fd, 'r+', encoding='utf-8') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        except OSError:
+            pass
+        now = time.time()
+        entry = load_cache(data_path)
+        state = entry.get('state') or {}
+        ts = entry.get('ts', 0)
+        backoff = entry.get('backoff_until', 0)
+        cached_rows = entry.get('rows')
+        retained_now = format_retained(state.get('windows') or {}, bool(state.get('omo')), now)
+        if not force:
+            if isinstance(cached_rows, list) and 0 <= now - ts < CACHE_TTL[name]:
+                rows = valid_cached_rows(cached_rows, state, now)
+                if rows:
+                    return rows
+            if now < backoff:
+                if retained_now:
+                    if (isinstance(cached_rows, list)
+                            and any(r[0] == 'Fable' and r[1] is None for r in cached_rows)
+                            and not any(base_label(r[0]) == 'Fable' for r in retained_now)):
+                        return retained_now + [('Fable', None, None)]
+                    return retained_now
+                return 'Unable to fetch usage'
+        live, limited = fetch_status(name, allow_cli_fallback=not retained_now)
+        now = time.time()
+        merged, next_state = retain_windows(state, live, now)
+        payload = {
+            'ts': now if isinstance(live, list) else ts,
+            'rows': [list(row) for row in merged] if isinstance(merged, list) else None,
+            'state': next_state,
+            'backoff_until': now + RATE_LIMIT_BACKOFF if limited else 0,
+        }
+        save_cache(data_path, payload)
+        return merged
+
+
+def run_codexbar(name, *extra):
+    p = subprocess.run(
+        [CLI, 'usage', '--provider', name.lower(), *extra, '--format', 'json', '--json-only'],
+        stdin=subprocess.DEVNULL, capture_output=True, timeout=35,
+    )
+    stderr = p.stderr.decode(errors='replace')
+    try:
+        data = json.loads(p.stdout) if p.stdout.strip() else None
+    except ValueError:
+        data = None
+    if data is not None:
+        row = data[0] if isinstance(data, list) and data else data
+        err = row.get('error') if isinstance(row, dict) else None
+        if err:
+            return parse(name, data), is_rate_limited(err) or is_rate_limited(stderr)
+        parsed = parse(name, data)
+        if isinstance(parsed, list):
+            return parsed, False
+        return parsed, is_rate_limited(stderr)
+    return 'Unable to fetch usage', is_rate_limited(stderr)
+
+
+def fetch_cli_status(name, *, allow_cli_fallback=False):
     try:
         if name == 'Gemini':
             agy = shutil.which('agy') or os.path.expanduser('~/.local/bin/agy')
-            p = subprocess.run([agy,'usage','--json'], stdin=subprocess.DEVNULL,
+            p = subprocess.run([agy, 'usage', '--json'], stdin=subprocess.DEVNULL,
                                capture_output=True, timeout=60,
                                env=dict(os.environ, AGY_CLI_DISABLE_AUTO_UPDATE='true'))
             if p.returncode or not p.stdout.strip():
-                return gemini_error(p.stderr)
-            return gemini_usage(json.loads(p.stdout))
-        p = subprocess.run([CLI, 'usage', '--provider', name.lower(), '--format',
-                            'json', '--json-only'], capture_output=True, timeout=35)
-        return parse(name, json.loads(p.stdout))
+                return gemini_error(p.stderr), False
+            return gemini_usage(json.loads(p.stdout)), False
+        if name == 'Claude':
+            result, limited = run_codexbar('Claude', '--source', 'oauth')
+            if isinstance(result, list):
+                return result, False
+            if limited:
+                if allow_cli_fallback:
+                    cli_result, _ = run_codexbar('Claude', '--source', 'cli')
+                    if isinstance(cli_result, list):
+                        return cli_result, True
+                return result, True
+            return run_codexbar('Claude')
+        return run_codexbar(name)
     except FileNotFoundError:
-        return 'agy not found' if name == 'Gemini' else 'CodexBar not found'
+        return ('agy not found' if name == 'Gemini' else 'CodexBar not found'), False
     except subprocess.TimeoutExpired:
-        return 'Request timed out'
+        return 'Request timed out', False
     except (OSError, ValueError, AttributeError, IndexError, TypeError):
-        return 'Unable to fetch usage'
+        return 'Unable to fetch usage', False
+
+
+def fetch_cli(name):
+    return fetch_cli_status(name)[0]
 
 
 def remaining(reset):
@@ -140,39 +379,41 @@ def remaining(reset):
     return f'{m//1440}d {m//60%24}h' if m >= 1440 else f'{m//60}h {m%60:02}m'
 
 
-def reset_at(reset, clock=False):
+def reset_text(reset, countdown):
     if not reset:
         return ''
     when = datetime.fromtimestamp(reset)
-    if reset - time.time() < 86400:
-        return f'{when:%H:%M}'
-    return f'{when.day}{when:%b}' + (f' {when:%H:%M}' if clock else '')
-
-
-def reset_text(reset, mode):
-    if not reset or mode > 2:
-        return ''
-    if mode == 2:
-        return '/' + reset_at(reset)
-    return f"/{remaining(reset).replace(' ', '')}({reset_at(reset, clock=mode == 0)})"
+    at = f'{when:%H:%M}'
+    if reset - time.time() >= 86400:
+        at = f'{when.day}{when:%b} {at}'
+    return f"/{remaining(reset).replace(' ', '')}({at})" if countdown else '/' + at
 
 
 def quota_line(values, width):
-    for mode in range(6):
+    # 0 countdown and reset, 1 reset, 2 shared resets once, 3 short names,
+    # 4 no resets, 5 short errors, 6 everything abbreviated.
+    for mode in range(7):
         parts = []
         for name in NAMES:
             data = values.get(name, '…')
-            title = name if mode < 5 else name[:2]
+            title = name[:2] if mode in (3, 6) else name
             if isinstance(data, str):
                 short = 'verify' if data == 'Verify: agy usage' else '…' if data == '…' else 'n/a'
-                parts.append(title + ' ' + (data if mode < 4 else short))
+                parts.append(title + ' ' + (data if mode < 5 else short))
                 continue
             windows = []
             if name == 'Claude' and not any(label.rstrip('*').endswith('5h') for label, _, _ in data):
-                windows.append('5h:n/a' if mode < 5 else '5:?')
+                windows.append('5h:n/a' if mode < 6 else '5:?')
+            shown = None
             for label, pct, reset in data:
-                key = label if mode < 5 else label[:1]
-                windows.append(f'{key}:{pct:.0f}%' + reset_text(reset, mode))
+                key = label if mode < 6 else label[:1]
+                if pct is None:
+                    windows.append(f'{key}:n/a' if mode < 6 else f'{key}:?')
+                    continue
+                shared = mode > 1 and reset and shown and abs(reset - shown) < 60
+                timer = '' if mode > 3 or shared else reset_text(reset, mode == 0)
+                shown = reset
+                windows.append(f'{key}:{pct:.0f}%' + timer)
             parts.append(title + ' ' + ' '.join(windows))
         line = ' | '.join(parts)
         if len(line) <= width:
@@ -260,12 +501,12 @@ def dashboard(screen):
             curses.init_pair(i, color, -1)
     screen.timeout(500)
     pool = ThreadPoolExecutor(10)
-    tasks = {name: (120, fetch, (name,)) for name in NAMES}
+    tasks = {name: (POLL_INTERVAL[name], fetch_shared, (name,)) for name in NAMES}
     tasks['local'] = (30, meter.LocalHistory(Path.home()).read, ())
     for name in ('Claude', 'Codex'):
         tasks['native' + name] = (120, meter.native, (CLI, name))
     tasks.update(system=(15, overview.snapshot, ()), slurm=(60, overview.jobs, ()))
-    pending, values, deadlines, last_ok = {}, {}, {}, {}
+    pending, values, deadlines, history, force_refresh = {}, {}, {}, {}, set()
     if overview.truba_host():
         for cluster in ('cuda', 'arf'):
             tasks[cluster] = (60, overview.cluster_nodes, (cluster,))
@@ -276,7 +517,11 @@ def dashboard(screen):
         now = time.monotonic()
         for name, (interval, func, args) in tasks.items():
             if name not in pending and now >= deadlines.get(name, 0):
-                pending[name] = pool.submit(func, *args)
+                if name in force_refresh:
+                    force_refresh.discard(name)
+                    pending[name] = pool.submit(func, *args, force=True)
+                else:
+                    pending[name] = pool.submit(func, *args)
                 deadlines[name] = now + interval
         for name, task in list(pending.items()):
             if task.done():
@@ -284,16 +529,8 @@ def dashboard(screen):
                     page_key = None
                 try:
                     value = task.result()
-                    if name in NAMES and isinstance(value, list):
-                        last_ok[name] = now
-                    elif (value in ('Request timed out', 'Unable to fetch usage')
-                          and name in last_ok and now - last_ok[name] < 600):
-                        previous = values.get(name)
-                        if isinstance(previous, list):
-                            now_wall = time.time()
-                            value = [(label.rstrip('*') + '*', pct, reset)
-                                     for label, pct, reset in previous
-                                     if reset and reset > now_wall] or value
+                    if name in NAMES:
+                        value, history[name] = retain_windows(history.get(name), value, time.time())
                     values[name] = 'n/a' if value is None else value
                 except Exception:
                     values[name] = [('System', 'n/a')] if name == 'system' else 'n/a'
@@ -327,6 +564,7 @@ def dashboard(screen):
         if key == ord('t'):
             page += 1
         if key == ord('r'):
+            force_refresh.update(NAMES)
             deadlines = {k: v for k, v in deadlines.items() if k in pending}
 
 
@@ -337,8 +575,8 @@ if __name__ == '__main__':
             reads = {'native' + name: pool.submit(meter.native, CLI, name)
                      for name in ('Claude', 'Codex')}
             reads['local'] = pool.submit(meter.LocalHistory(Path.home()).read)
-            for name, data in zip(NAMES,pool.map(fetch,NAMES)):
-                print(name,data)
+            for name, data in zip(NAMES, pool.map(lambda n: fetch_shared(n, force=True), NAMES)):
+                print(name, data)
             usage = {}
             for key, task in reads.items():
                 rows = task.result()

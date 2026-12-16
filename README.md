@@ -57,13 +57,16 @@ Things to know:
 
 ![Codex 5h at 75 percent resets in 2 hours 16 minutes. Nine of 35 H200 servers and zero of 24 H100 servers are idle.](docs/guide.png)
 
-**Top row** · Each percentage shows quota **used**. After the slash comes the reset in local time: a clock time if it is less than 24 hours away (`16:45`), otherwise a date (`21Dec`). Wide terminals put the countdown in front, as in `7d:36%/5d16h(21Dec 15:00)`. Narrow terminals hide resets first.
+**Top row** · Each percentage shows quota **used**. After the slash comes the reset in local time: a clock time if it is less than 24 hours away (`16:45`), otherwise a date and time (`21Dec 15:00`). Wide terminals put the countdown in front, as in `7d:36%/5d16h(21Dec 15:00)`. When space is short, `Fable` without a time resets together with `7d`, then provider names shrink to Cl, Co and Ge. Narrow terminals hide resets.
 
-`5h:n/a` means Claude did not report a five-hour window, not zero usage.
+`5h:n/a` means Claude did not report a five-hour window, not zero usage;
+`Fable:n/a` means per-model breakdown was temporarily unavailable (for example
+due to rate limiting) with no recent reading cached.
 `OmO` marks a more complete snapshot from the default OmO Anthropic account
 (less than ten minutes old); it replaces the whole Claude reading, never
-mixing accounts. A `*` marks an earlier reading retained during a temporary
-fetch error, for up to ten minutes or until reset. `Verify: agy usage` means
+mixing accounts. A `*` marks an earlier reading or missing window retained
+during a temporary fetch error or partial response (up to ten minutes for
+session windows and one hour for weekly windows, or until reset). `Verify: agy usage` means
 Google requires account verification: run `agy usage` in your terminal,
 follow the browser instructions and press `r` in the panel.
 
@@ -92,7 +95,7 @@ Stock Herdr reserves at least 10% of the split, including borders. See the [opti
 
 | Example | Meaning | Refresh |
 | --- | --- | --- |
-| `Codex 5h:75%/16:45 7d:82%/20Dec` | 75% of the five-hour quota used, resets at 16:45; 82% of the weekly quota used, resets on 20 December | 120 s |
+| `Codex 5h:75%/16:45 7d:82%/20Dec 11:03` | 75% of the five-hour quota used, resets at 16:45; 82% of the weekly quota used, resets on 20 December at 11:03 | 120 s |
 | `TRUBA H200:9/35` | 9 fully idle H200 servers out of 35 reported | 60 s |
 | `Jobs 2 running` | Two of your jobs are running on the local Slurm cluster | 60 s |
 | `CPU 4% · RAM 10% · Disk 49%` | Host CPU and RAM usage on Linux, plus home filesystem usage | 15 s |
@@ -124,7 +127,7 @@ herdr plugin link "$PWD"
 ./ai-quota --panel
 ```
 
-Run `python3 quota.py --once` to check live usage once. The plugin relies on the provider CLIs for authentication and does not save quota data to disk.
+Run `python3 quota.py --once` to check live usage once. The plugin relies on the provider CLIs for authentication and shares only recent quota percentages and reset times between open panels (including across login hosts sharing `$HOME`) via `~/.cache/herdr-quota`.
 
 ## Optional compact layout
 
