@@ -101,9 +101,11 @@ class QuotaTests(unittest.TestCase):
         rows, state = retain_windows(state, [('7d', 48, reset), ('Fable', None, None)], 1601.0)
         self.assertEqual(rows, [('7d', 48, reset), ('Fable*', 85, reset)])
 
-        # Fable* expires after 3600s and falls back to Fable:n/a when breakdown is rate limited.
+        # Weekly Fable* is kept until its window resets, then falls back to Fable:n/a.
         rows, state = retain_windows(state, [('7d', 48, reset), ('Fable', None, None)], 4601.0)
-        self.assertEqual(rows, [('7d', 48, reset), ('Fable', None, None)])
+        self.assertEqual(rows, [('7d', 48, reset), ('Fable*', 85, reset)])
+        rows, state = retain_windows(state, [('7d', 48, 9000.0), ('Fable', None, None)], 6001.0)
+        self.assertEqual(rows, [('7d', 48, 9000.0), ('Fable', None, None)])
 
         # Switching between OmO and CodexBar never mixes windows across accounts.
         _, omo_state = retain_windows(None, [('OmO 7d', 44, reset), ('Fable', 82, reset)], 1000.0)
@@ -181,13 +183,32 @@ class QuotaTests(unittest.TestCase):
                     [('OmO 5h', 10, None), ('7d', 44, None), ('Fable', 82, None)],
                 )
 
+    def test_stale_omo_fable_replaces_na_and_backoff_grows(self):
+        reset = 90000.0
+        limited = ([('7d', 48, reset), ('Fable', None, None)], True)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch('quota.omo_stale_fable', return_value=(82, reset, 10.0)), \
+                 patch('quota.fetch_status', return_value=limited) as fetch_mock:
+                with patch('quota.time.time', return_value=1000.0):
+                    self.assertEqual(fetch_shared('Claude', cache_root=root),
+                                     [('7d', 48, reset), ('Fable*', 82, reset)])
+                first = json.loads((root / 'claude.json').read_text())
+                self.assertEqual(first['backoff_until'], 1300.0)
+                with patch('quota.time.time', return_value=1301.0):
+                    fetch_shared('Claude', cache_root=root, force=True)
+                second = json.loads((root / 'claude.json').read_text())
+                self.assertEqual(second['backoff_until'], 1301.0 + 600)
+                self.assertEqual(fetch_mock.call_count, 2)
+
     def test_shared_cache_deduplicates_and_backs_off_on_rate_limit(self):
         reset = 5000.0
         fresh = ([('7d', 49, reset), ('Fable', 85, reset)], False)
         limited = ('Unable to fetch usage', True)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            with patch('quota.fetch_status', side_effect=[fresh, limited, fresh]) as fetch_mock:
+            with patch('quota.omo_stale_fable', return_value=None), \
+                 patch('quota.fetch_status', side_effect=[fresh, limited, fresh]) as fetch_mock:
                 with patch('quota.time.time', return_value=1000.0):
                     self.assertEqual(fetch_shared('Claude', cache_root=root), fresh[0])
                 # Second panel within TTL reuses cache without calling fetch_status.

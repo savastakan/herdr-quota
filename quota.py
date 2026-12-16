@@ -19,8 +19,10 @@ NAMES = ('Claude', 'Codex', 'Gemini')
 POLL_INTERVAL = {'Claude': 240, 'Codex': 120, 'Gemini': 120}
 CACHE_TTL = {'Claude': 210, 'Codex': 105, 'Gemini': 105}
 RATE_LIMIT_BACKOFF = 300
+MAX_RATE_LIMIT_BACKOFF = 1800
 RETENTION_SECONDS = 600
-WEEKLY_RETENTION_SECONDS = 3600
+# Weekly windows change slowly; keep the last reading until the window resets.
+WEEKLY_RETENTION_SECONDS = float('inf')
 WINDOW_ORDER = {'5h': 0, '7d': 1, '24h': 1, 'Fable': 2}
 TRANSIENT_ERRORS = ('Request timed out', 'Unable to fetch usage')
 RATE_LIMIT_TERMS = ('429', 'rate limit', 'rate_limit', 'rate-limit', 'too many', 'cooldown')
@@ -268,6 +270,42 @@ def fetch(name):
     return fetch_status(name)[0]
 
 
+def omo_stale_fable(now, path=None):
+    """Last Fable reading OmO saved for the default account, even if old, until reset."""
+    try:
+        path = path or os.path.expanduser('~/.omo/agent/subscription-usage.json')
+        with open(path, encoding='utf-8') as source:
+            account = json.load(source)['accounts']['anthropic-subscription/default']
+        for window in account.get('windows') or []:
+            if window.get('id') != 'claude:7d_fable':
+                continue
+            pct = window.get('usedPercent')
+            reset = datetime.fromisoformat(window['resetsAt'].replace('Z', '+00:00')).timestamp()
+            if isinstance(pct, (int, float)) and reset > now:
+                return pct, reset, account.get('updatedAt', 0) / 1000
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return None
+
+
+def fill_fable(rows, state, now):
+    """Show a stale Fable reading instead of n/a when only an older one is known."""
+    if not isinstance(rows, list) or not rows or (state or {}).get('omo'):
+        return rows, state
+    if any(base_label(r[0]) == 'Fable' and r[1] is not None for r in rows):
+        return rows, state
+    stale = omo_stale_fable(now)
+    if not stale:
+        return rows, state
+    pct, reset, seen_at = stale
+    rows = [r for r in rows if base_label(r[0]) != 'Fable'] + [('Fable*', pct, reset)]
+    state = dict(state or {})
+    windows = dict(state.get('windows') or {})
+    windows.setdefault('Fable', [pct, reset, seen_at])
+    state['windows'] = windows
+    return rows, state
+
+
 def fetch_shared(name, *, force=False, cache_root=None):
     root = cache_root if cache_root is not None else cache_dir()
     if root is None:
@@ -288,6 +326,7 @@ def fetch_shared(name, *, force=False, cache_root=None):
         state = entry.get('state') or {}
         ts = entry.get('ts', 0)
         backoff = entry.get('backoff_until', 0)
+        failures = entry.get('failures', 0)
         cached_rows = entry.get('rows')
         retained_now = format_retained(state.get('windows') or {}, bool(state.get('omo')), now)
         if not force:
@@ -300,17 +339,23 @@ def fetch_shared(name, *, force=False, cache_root=None):
                     if (isinstance(cached_rows, list)
                             and any(r[0] == 'Fable' and r[1] is None for r in cached_rows)
                             and not any(base_label(r[0]) == 'Fable' for r in retained_now)):
-                        return retained_now + [('Fable', None, None)]
-                    return retained_now
+                        retained_now = retained_now + [('Fable', None, None)]
+                    return (fill_fable(retained_now, state, now)[0]
+                            if name == 'Claude' else retained_now)
                 return 'Unable to fetch usage'
         live, limited = fetch_status(name, allow_cli_fallback=not retained_now)
         now = time.time()
         merged, next_state = retain_windows(state, live, now)
+        if name == 'Claude':
+            merged, next_state = fill_fable(merged, next_state, now)
+        failures = failures + 1 if limited else 0
+        delay = min(RATE_LIMIT_BACKOFF * 2 ** max(failures - 1, 0), MAX_RATE_LIMIT_BACKOFF)
         payload = {
             'ts': now if isinstance(live, list) else ts,
             'rows': [list(row) for row in merged] if isinstance(merged, list) else None,
             'state': next_state,
-            'backoff_until': now + RATE_LIMIT_BACKOFF if limited else 0,
+            'backoff_until': now + delay if limited else 0,
+            'failures': failures,
         }
         save_cache(data_path, payload)
         return merged
