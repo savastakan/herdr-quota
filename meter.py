@@ -1,7 +1,5 @@
-"""Local usage by model family. USD figures are estimates, not subscription charges."""
+"""Local token usage by model family."""
 import json
-import math
-import re
 import sqlite3
 import subprocess
 from dataclasses import dataclass
@@ -15,19 +13,15 @@ import agy_meter
 @dataclass(frozen=True)
 class Amount:
     tokens: int = 0
-    usd: Optional[float] = 0
 
     def __add__(self, other: 'Amount') -> 'Amount':
-        cost = None if self.usd is None or other.usd is None else self.usd + other.usd
-        return Amount(self.tokens + other.tokens, cost)
+        return Amount(self.tokens + other.tokens)
 
 
-def amount(tokens: int, cost: Optional[float]) -> Amount:
+def amount(tokens: int) -> Amount:
     if not isinstance(tokens, int) or tokens < 0:
         raise ValueError('Invalid token count')
-    if not isinstance(cost, (int, float)) or not math.isfinite(cost) or cost < 0:
-        cost = None
-    return Amount(tokens, cost)
+    return Amount(tokens)
 
 
 def family(model: str) -> Optional[str]:
@@ -52,10 +46,9 @@ def native_rows(report: dict, name: str) -> list:
         if models and sum(m['totalTokens'] for m in models) == total:
             for model in models:
                 label = 'Fable' if family(model['modelName']) == 'Fable' else name
-                rows.append((day, label, amount(model['totalTokens'], model.get('cost'))))
+                rows.append((day, label, amount(model['totalTokens'])))
         else:
-            cost = None if item.get('coverage', {}).get('unpriced') else item.get('totalCost')
-            rows.append((day, name, amount(total, cost)))
+            rows.append((day, name, amount(total)))
     return rows
 
 
@@ -88,8 +81,7 @@ def session(path: Path) -> list:
                 if not label or not usage.get('totalTokens'):
                     continue
                 day = datetime.fromisoformat(row['timestamp'].replace('Z', '+00:00')).astimezone().date()
-                cost = (usage.get('cost') or {}).get('total')
-                value = amount(usage['totalTokens'], cost or None)
+                value = amount(usage['totalTokens'])
                 key = msg.get('responseId') or (row['timestamp'], row.get('id'), msg['model'], value.tokens)
                 events.append((key, day, label, value))
             except (KeyError, TypeError, AttributeError, ValueError):
@@ -110,24 +102,6 @@ def claude_ids(path: Path) -> set:
                 except (KeyError, ValueError, TypeError):
                     continue
     return ids
-
-
-def rates(home: Path) -> dict:
-    try:
-        store = json.loads((home / '.omo/agent/models-store.json').read_text())
-        return {model['id']: model['cost'] for provider in store.values()
-                for model in provider['models'] if model.get('cost')}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return {}
-
-
-def estimate(counts: tuple, price: dict) -> Amount:
-    try:
-        cost = sum(n * price[k] for n, k in zip(counts, ('input', 'output', 'cacheRead'))
-                   if n) / 1_000_000
-    except (KeyError, TypeError):
-        cost = None
-    return amount(sum(counts), cost or None)
 
 
 class LocalHistory:
@@ -169,14 +143,11 @@ class LocalHistory:
                     TypeError, OverflowError, AttributeError):
                 continue
         self.cache = cache
-        prices = rates(self.home)
         for day, model_id, counts, request in events:
             model = models.get(model_id, '')
             label = family(model)
             if label and (not request or request not in seen):
-                base = re.sub(r'-(low|medium|high|xhigh|max)$', '', model)
-                price = prices.get(model) or prices.get(base, {})
-                rows.append((day, label, estimate(counts, price), request))
+                rows.append((day, label, amount(sum(counts)), request))
                 seen.add(request)
         return [(day, label, value, identity in mirrored) for day, label, value, identity in rows]
 

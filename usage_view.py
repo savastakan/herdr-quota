@@ -1,19 +1,14 @@
-"""Fit complete usage amounts into the dashboard without clipping prices."""
+"""Fit complete token usage counts into the dashboard without clipping."""
 from datetime import date
 
 from meter import Amount, summarize
 
 
 def show(value: Amount) -> str:
-    count = str(value.tokens)
     for scale, unit in ((10**9, 'B'), (10**6, 'M'), (1000, 'K')):
         if value.tokens >= scale:
-            count = f'{value.tokens / scale:.2f}'.rstrip('0').rstrip('.') + unit
-            break
-    if value.usd is None:
-        return count + ' $?'
-    cost = '<$0.01' if 0 < value.usd < .005 else f'${value.usd:.2f}'
-    return count + ' ' + cost
+            return f'{value.tokens / scale:.2f}'.rstrip('0').rstrip('.') + unit
+    return str(value.tokens)
 
 
 def readings(values: dict) -> list:
@@ -60,7 +55,7 @@ def columns(entries: list, width: int) -> list:
 
 
 def pages(values: dict, width: int) -> list:
-    title = 'Tok ~USD Today / All'
+    title = 'Tok Today / All'
     parts = []
     for label, amounts in readings(values):
         if len(title + ' | ' + label + ' ' + ' / '.join(amounts)) > width:

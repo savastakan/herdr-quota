@@ -451,7 +451,7 @@ def status_line(values, width):
 GREEN, YELLOW, RED, CYAN = range(1, 5)
 TOKENS = re.compile(
     r'\d+%|\d+/\d+|\b(?:Claude|Codex|Gemini|Cl|Co|Ge|Fable|TRUBA|CPU|RAM|Disk|Jobs|Load|'
-    r'Today|All|Tok|USD|F|working|running|done|blocked|pending|idle|unknown|n/a)\b|[?|…]'
+    r'Today|All|Tok|F|working|running|done|blocked|pending|idle|unknown|n/a)\b|[?|…]'
 )
 
 

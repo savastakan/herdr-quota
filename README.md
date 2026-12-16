@@ -70,22 +70,20 @@ session windows and one hour for weekly windows, or until reset). `Verify: agy u
 Google requires account verification: run `agy usage` in your terminal,
 follow the browser instructions and press `r` in the panel.
 
-**Right column** · `Today  Codex 2.1M $1.50` above `All  Codex 8M $6.20`
+**Right column** · `Today  Codex 2.1M` above `All  Codex 8M`
 means 2.1 million tokens today (local calendar day), 8 million across available
-local history including today. Dollars are **estimated API equivalents**, not
-subscription charges, account balances or invoices. K/M/B are decimal units.
+local history including today. K/M/B are decimal units.
 `↳Fable` is already included in Claude. Counts include reported cache tokens.
-`$?` means pricing is incomplete, `n/a` means no reading, and `*` on a usage
-label marks a pending or unavailable source. Missing or incompatible local
-records are skipped. These figures are not account-wide quota counters.
+`n/a` means no reading, and `*` on a usage label marks a pending or unavailable
+source. Missing or incompatible local records are skipped. These figures are
+not account-wide quota counters.
 
 The panel groups requests by model family, including calls via other providers
 such as Copilot. It reads native Claude and Codex history via CodexBar
 (`cost --period all --provider-native-only`, tested with 0.87.0) every 120 s.
 Every 30 s it checks Pi and OmO session logs (deduplicating copied messages)
 and Antigravity CLI conversation databases (tested with 1.5.30). The latter
-use an internal format that may change; estimates use matching per-million
-model prices from the local OmO `models-store.json` when available.
+use an internal format that may change.
 No prompts or responses are sent to a model for this calculation.
 
 **Bottom left** · Host status stays below quota. On smaller screens the right
