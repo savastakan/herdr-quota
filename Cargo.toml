@@ -1,0 +1,26 @@
+[package]
+name = "herdr-quota"
+version = "2.0.0"
+edition = "2021"
+description = "Herdr plugin displaying Claude, Fable, Codex, Gemini, and OpenCode Go quotas alongside Herdr, system, and TRUBA status"
+license = "MIT"
+
+[[bin]]
+name = "herdr-quota"
+path = "src/main.rs"
+
+[[bin]]
+name = "ai-quota"
+path = "src/bin/ai-quota.rs"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true

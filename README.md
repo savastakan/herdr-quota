@@ -1,6 +1,6 @@
 # Herdr AI Quota
 
-See AI quota usage, reset times and idle TRUBA GPU servers in two lines at the bottom of [Herdr](https://herdr.dev/tui/). Your terminal keeps keyboard focus.
+See AI quota usage, reset times and idle TRUBA GPU servers in two lines at the bottom of [Herdr](https://herdr.dev/tui/). Written in Rust with minimal resource usage. Your terminal keeps keyboard focus.
 
 ![Example Herdr terminal with Claude, Fable, Codex and Gemini usage above TRUBA server availability and host metrics](docs/panel.png)
 
@@ -10,7 +10,7 @@ See AI quota usage, reset times and idle TRUBA GPU servers in two lines at the b
 
 ## Quick start
 
-Use Herdr 0.9.5 or later and Python 3.9+ with `curses`. Tested on Linux.
+Use Herdr 0.9.5 or later and a Rust toolchain (`cargo`) to build on install. Tested on Linux.
 
 Run these commands inside Herdr.
 
@@ -23,24 +23,27 @@ You can also select **AI Quota** from Herdr’s actions. Running the action agai
 
 | To see | Set up |
 | --- | --- |
-| Claude and Codex | Install the [CodexBar CLI](https://github.com/steipete/CodexBar/blob/main/docs/cli.md) and sign in to the providers you use. Fable appears when Claude reports a separate quota. |
+| Claude, Codex and OpenCode Go | Install the [CodexBar CLI](https://github.com/steipete/CodexBar/blob/main/docs/cli.md) and sign in to the providers you use. For OpenCode Go, set `OPENCODE_API_KEY` (or configure `opencodego` in CodexBar). Fable appears when Claude reports a separate quota. |
 | Gemini | Install the [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/), sign in and check that `agy usage --json` returns the Gemini Models group. |
 
-Focus the panel to press <kbd>r</kbd> for a refresh, <kbd>t</kbd> to step through views on a narrow terminal, or <kbd>q</kbd> / <kbd>Esc</kbd> to close it.
+Focus the panel to press <kbd>r</kbd> for a refresh, <kbd>t</kbd> to toggle views on a 1-row terminal, or <kbd>q</kbd> / <kbd>Esc</kbd> to close it.
 
 ## Open at startup
 
-From version 1.5.0 the panel opens by itself every time the Herdr server starts. There is nothing to configure.
+The panel opens by itself every time the Herdr server starts. There is nothing to configure.
 
 Already installed? Run `herdr plugin update stakan.quota`. The change takes effect the next time the server starts.
 
 How it works:
 
-1. `herdr-plugin.toml` declares a startup hook that runs the same launcher as the **AI Quota** action.
+1. `herdr-plugin.toml` declares a Rust build step and a startup hook that runs the same launcher as the **AI Quota** action.
 
    ```toml
+   [[build]]
+   command = ["cargo", "build", "--release", "--locked"]
+
    [[startup]]
-   command = ["python3", "ai-quota"]
+   command = ["target/release/ai-quota"]
    ```
 
 2. Herdr runs startup hooks once, after it has restored the session and its API is ready. The launcher receives `HERDR_PLUGIN_EVENT=startup` and the active workspace in `HERDR_WORKSPACE_ID`, `HERDR_TAB_ID` and `HERDR_PANE_ID`.
@@ -57,7 +60,7 @@ Things to know:
 
 ![Codex 5h at 75 percent resets in 2 hours 16 minutes. Nine of 35 H200 servers and zero of 24 H100 servers are idle.](docs/guide.png)
 
-**Top row** · Each percentage shows quota **used**. After the slash comes the reset in local time: a clock time if it is less than 24 hours away (`16:45`), otherwise a date and time (`21Dec 15:00`). Wide terminals put the countdown in front, as in `7d:36%/5d16h(21Dec 15:00)`. When space is short, `Fable` without a time resets together with `7d`, then provider names shrink to Cl, Co and Ge. Narrow terminals hide resets.
+**Top row** · Each percentage shows quota **used** for **Claude**, **Codex**, **Gemini** and **OpenCode Go**. After the slash comes the reset in local time: a clock time if it is less than 24 hours away (`16:45`), otherwise a date and time (`21Dec 15:00`). Wide terminals put the countdown in front, as in `7d:36%/5d16h(21Dec 15:00)`. When space is short, shared resets appear once, then provider names shrink to `Cl`, `Co`, `Ge` and `Go`. Narrow terminals hide resets and abbreviate window labels (`5`, `7`, `F`, `M`).
 
 `5h:n/a` means Claude did not report a five-hour window, not zero usage;
 `Fable:n/a` means per-model breakdown was temporarily unavailable (for example
@@ -66,34 +69,17 @@ due to rate limiting) with no recent reading cached.
 (less than ten minutes old); it replaces the whole Claude reading, never
 mixing accounts. A `*` marks an earlier reading or missing window retained
 during a temporary fetch error or partial response (up to ten minutes for
-session windows and one hour for weekly windows, or until reset). `Verify: agy usage` means
+session windows and until reset for weekly/monthly windows). `Verify: agy usage` means
 Google requires account verification: run `agy usage` in your terminal,
 follow the browser instructions and press `r` in the panel.
 
-**Right column** · `Today  Codex 2.1M` above `All  Codex 8M`
-means 2.1 million tokens today (local calendar day), 8 million across available
-local history including today. K/M/B are decimal units.
-`↳Fable` is already included in Claude. Counts include reported cache tokens.
-`n/a` means no reading, and `*` on a usage label marks a pending or unavailable
-source. Missing or incompatible local records are skipped. These figures are
-not account-wide quota counters.
-
-The panel groups requests by model family, including calls via other providers
-such as Copilot. It reads native Claude and Codex history via CodexBar
-(`cost --period all --provider-native-only`, tested with 0.87.0) every 120 s.
-Every 30 s it checks Pi and OmO session logs (deduplicating copied messages)
-and Antigravity CLI conversation databases (tested with 1.5.30). The latter
-use an internal format that may change.
-No prompts or responses are sent to a model for this calculation.
-
-**Bottom left** · Host status stays below quota. On smaller screens the right
-column uses Cl, ↳F, Co and Ge. When both columns cannot fit, press `t` to
-step through the usage pages and back to status. Nothing rotates automatically.
+**Bottom row** · Host status and TRUBA GPU availability stay below quota.
 Stock Herdr reserves at least 10% of the split, including borders. See the [optional compact layout](#optional-compact-layout) to remove the extra space.
 
 | Example | Meaning | Refresh |
 | --- | --- | --- |
 | `Codex 5h:75%/16:45 7d:82%/20Dec 11:03` | 75% of the five-hour quota used, resets at 16:45; 82% of the weekly quota used, resets on 20 December at 11:03 | 120 s |
+| `OpenCode Go 5h:18% 7d:42% 30d:15%` | OpenCode Go 5-hour, weekly and 30-day quota usage | 120 s |
 | `TRUBA H200:9/35` | 9 fully idle H200 servers out of 35 reported | 60 s |
 | `Jobs 2 running` | Two of your jobs are running on the local Slurm cluster | 60 s |
 | `CPU 4% · RAM 10% · Disk 49%` | Host CPU and RAM usage on Linux, plus home filesystem usage | 15 s |
@@ -115,17 +101,18 @@ On TRUBA login hosts, the plugin runs `sinfo` locally and queries the other clus
 
 ## Local development
 
-To work from a local checkout, clone the repository and link the plugin in Herdr.
+To work from a local checkout, clone the repository, build in release mode, and link the plugin in Herdr.
 
 ```sh
 git clone https://github.com/savastakan/herdr-quota.git
 cd herdr-quota
-python3 -m unittest -v
+cargo test
+cargo build --release --locked
 herdr plugin link "$PWD"
-./ai-quota --panel
+./target/release/ai-quota --panel
 ```
 
-Run `python3 quota.py --once` to check live usage once. The plugin relies on the provider CLIs for authentication and shares only recent quota percentages and reset times between open panels (including across login hosts sharing `$HOME`) via `~/.cache/herdr-quota`.
+Run `./target/release/herdr-quota --once` to check live usage once. The plugin relies on the provider CLIs for authentication and shares only recent quota percentages and reset times between open panels (including across login hosts sharing `$HOME`) via `~/.cache/herdr-quota`.
 
 ## Optional compact layout
 

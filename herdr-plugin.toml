@@ -1,21 +1,24 @@
 id = "stakan.quota"
 name = "AI Quota"
-version = "1.5.0"
+version = "2.0.0"
 min_herdr_version = "0.9.5"
-description = "Track Claude, Fable, Codex and Gemini usage alongside Herdr, system and Slurm status"
+description = "Track Claude, Fable, Codex, Gemini and OpenCode Go usage alongside Herdr, system and Slurm status"
 platforms = ["linux", "macos"]
 
+[[build]]
+command = ["cargo", "build", "--release", "--locked"]
+
 [[startup]]
-command = ["python3", "ai-quota"]
+command = ["target/release/ai-quota"]
 
 [[actions]]
 id = "show"
 title = "AI Quota"
 contexts = ["workspace"]
-command = ["python3", "ai-quota"]
+command = ["target/release/ai-quota"]
 
 [[panes]]
 id = "dashboard"
 title = "AI Quota"
 placement = "split"
-command = ["python3", "quota.py"]
+command = ["target/release/herdr-quota"]
