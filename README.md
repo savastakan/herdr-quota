@@ -1,12 +1,8 @@
 # Herdr AI Quota
 
-See AI quota usage, reset times and idle TRUBA GPU servers in two lines at the bottom of [Herdr](https://herdr.dev/tui/). Written in Rust with minimal resource usage. Your terminal keeps keyboard focus.
+See AI quota usage and reset times in two lines at the bottom of [Herdr](https://herdr.dev/tui/). Written in Rust with minimal resource usage. Your terminal keeps keyboard focus.
 
-![Example Herdr terminal with Claude, Fable, Codex and Gemini usage above TRUBA server availability and host metrics](docs/panel.png)
-
-*Illustration with sample values. The TRUBA section appears on supported ARF and CUDA login hosts.*
-
-[Quick start](#quick-start) · [Open at startup](#open-at-startup) · [Reading the panel](#reading-the-panel) · [TRUBA](#truba) · [Local development](#local-development)
+[Quick start](#quick-start) · [Open at startup](#open-at-startup) · [Reading the panel](#reading-the-panel) · [Local development](#local-development)
 
 ## Quick start
 
@@ -58,8 +54,6 @@ Things to know:
 
 ## Reading the panel
 
-![Codex 5h at 75 percent resets in 2 hours 16 minutes. Nine of 35 H200 servers and zero of 24 H100 servers are idle.](docs/guide.png)
-
 **Top row** · Each percentage shows quota **used** for **Claude**, **Codex**, **Gemini** and **OpenCode Go**. After the slash comes the reset in local time: a clock time if it is less than 24 hours away (`16:45`), otherwise a date and time (`21Dec 15:00`). Wide terminals put the countdown in front, as in `7d:36%/5d16h(21Dec 15:00)`. When space is short, shared resets appear once, then provider names shrink to `Cl`, `Co`, `Ge` and `Go`. Narrow terminals hide resets and abbreviate window labels (`5`, `7`, `F`, `M`).
 
 `5h:n/a` means Claude did not report a five-hour window, not zero usage;
@@ -73,31 +67,17 @@ session windows and until reset for weekly/monthly windows). `Verify: agy usage`
 Google requires account verification: run `agy usage` in your terminal,
 follow the browser instructions and press `r` in the panel.
 
-**Bottom row** · Host status and TRUBA GPU availability stay below quota.
+**Bottom row** · Host status stays below quota.
 Stock Herdr reserves at least 10% of the split, including borders. See the [optional compact layout](#optional-compact-layout) to remove the extra space.
 
 | Example | Meaning | Refresh |
 | --- | --- | --- |
 | `Codex 5h:75%/16:45 7d:82%/20Dec 11:03` | 75% of the five-hour quota used, resets at 16:45; 82% of the weekly quota used, resets on 20 December at 11:03 | 120 s |
 | `OpenCode Go 5h:18% 7d:42% 30d:15%` | OpenCode Go 5-hour, weekly and 30-day quota usage | 120 s |
-| `TRUBA H200:9/35` | 9 fully idle H200 servers out of 35 reported | 60 s |
-| `Jobs 2 running` | Two of your jobs are running on the local Slurm cluster | 60 s |
 | `CPU 4% · RAM 10% · Disk 49%` | Host CPU and RAM usage on Linux, plus home filesystem usage | 15 s |
 | `1 working` | One Herdr agent is working | 15 s |
 
-Cyan marks labels. The remaining colors depend on the field.
-
-| Color | Quota and resource usage | GPU servers |
-| --- | --- | --- |
-| 🟢 Green | Below 70% | At least one fully idle server |
-| 🟡 Yellow | 70–89% | Missing data (`?`) |
-| 🔴 Red | 90% or more | No fully idle servers |
-
-## TRUBA
-
-The panel counts **servers**, not individual GPU cards. A server listed in multiple partitions counts once. Mixed, reserved and unavailable servers contribute only to the total. An idle server may still be subject to scheduling restrictions.
-
-On TRUBA login hosts, the plugin runs `sinfo` locally and queries the other cluster over noninteractive SSH every minute. It connects to `cuda-ui` from ARF or `arf-ui3` from CUDA with strict host key checking. If a count shows `?`, check that the remote host is reachable and trusted. `Jobs` uses `squeue --me` on the local cluster only.
+Cyan marks labels. Usage percentages are green below 70%, yellow at 70–89% and red at 90% or more.
 
 ## Local development
 
@@ -112,7 +92,7 @@ herdr plugin link "$PWD"
 ./target/release/ai-quota --panel
 ```
 
-Run `./target/release/herdr-quota --once` to check live usage once. The plugin relies on the provider CLIs for authentication and shares only recent quota percentages and reset times between open panels (including across login hosts sharing `$HOME`) via `~/.cache/herdr-quota`.
+Run `./target/release/herdr-quota --once` to check live usage once. The plugin relies on the provider CLIs for authentication and shares only recent quota percentages and reset times between open panels via `~/.cache/herdr-quota`.
 
 ## Optional compact layout
 

@@ -2,7 +2,7 @@
 name = "herdr-quota"
 version = "2.0.0"
 edition = "2021"
-description = "Herdr plugin displaying Claude, Fable, Codex, Gemini, and OpenCode Go quotas alongside Herdr, system, and TRUBA status"
+description = "Herdr plugin displaying Claude, Fable, Codex, Gemini, and OpenCode Go quotas alongside Herdr and system status"
 license = "MIT"
 
 [[bin]]

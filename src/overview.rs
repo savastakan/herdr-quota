@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::env;
 use std::ffi::{CString, OsStr};
 use std::fs;
@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::util::{home_dir, run_command_timeout, which};
+use crate::util::{home_dir, run_command_timeout};
 
 pub fn run(program: &str, args: &[&str], timeout_secs: u64) -> Option<String> {
     let out = run_command_timeout(
@@ -112,45 +112,6 @@ pub fn meter_pct(used: u64, total: u64) -> String {
     format!("{:.0}%", ratio * 100.0)
 }
 
-pub fn parse_jobs_output(raw: Option<&str>) -> String {
-    let Some(raw) = raw else {
-        return "n/a".to_string();
-    };
-    let mut counts: Vec<(String, usize)> = Vec::new();
-    let mut index: HashMap<String, usize> = HashMap::new();
-    for state in raw.split_whitespace() {
-        let label = match state {
-            "RUNNING" => "running",
-            "PENDING" => "pending",
-            "COMPLETING" => "finishing",
-            other => other,
-        };
-        if let Some(&idx) = index.get(label) {
-            counts[idx].1 += 1;
-        } else {
-            index.insert(label.to_string(), counts.len());
-            counts.push((label.to_string(), 1));
-        }
-    }
-    if counts.is_empty() {
-        "0".to_string()
-    } else {
-        counts
-            .into_iter()
-            .map(|(k, n)| format!("{n} {k}"))
-            .collect::<Vec<_>>()
-            .join("   ")
-    }
-}
-
-pub fn jobs() -> String {
-    if which("squeue").is_none() {
-        return "—".to_string();
-    }
-    let raw = run("squeue", &["--me", "-h", "-o", "%T"], 2);
-    parse_jobs_output(raw.as_deref())
-}
-
 pub fn summarize_agents(agents: Option<&[Value]>) -> String {
     let Some(agents) = agents else {
         return "—".to_string();
@@ -199,95 +160,10 @@ pub fn snapshot() -> Vec<(String, String)> {
     }
 
     rows.push((String::new(), summarize_agents(agents.as_deref())));
-    rows.push(("Jobs".to_string(), "…".to_string()));
     if let Some(load) = load_avg_1m() {
         rows.push(("Load".to_string(), format!("{load:.1}")));
     }
     rows
-}
-
-fn hostname_short() -> String {
-    let mut buf = [0u8; 256];
-    let rc = unsafe { libc::gethostname(buf.as_mut_ptr() as *mut libc::c_char, buf.len()) };
-    if rc != 0 {
-        return String::new();
-    }
-    let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-    let full = String::from_utf8_lossy(&buf[..end]);
-    full.split('.').next().unwrap_or("").to_string()
-}
-
-pub fn truba_host() -> bool {
-    let host = hostname_short();
-    host == "cuda-ui" || host.starts_with("arf-ui")
-}
-
-pub fn idle_nodes(raw: Option<&str>) -> HashMap<String, String> {
-    let mut nodes: HashMap<&str, BTreeMap<String, bool>> = HashMap::new();
-    for line in raw.unwrap_or("").lines() {
-        let fields: Vec<&str> = line.split('|').collect();
-        if fields.len() != 4 {
-            continue;
-        }
-        let (node, state, gres, features) = (fields[0], fields[1], fields[2], fields[3]);
-        if !gres.contains("gpu:") {
-            continue;
-        }
-        let f_upper = features.to_uppercase();
-        let g_upper = gres.to_uppercase();
-        let tags: Vec<&str> = f_upper.split(',').chain(g_upper.split(':')).collect();
-        let mut model = ["H200", "H100", "A100", "V100", "P100"]
-            .into_iter()
-            .find(|m| tags.contains(m));
-        if model.is_none() {
-            model = [("akya", "V100"), ("barbun", "P100"), ("palamut", "A100")]
-                .into_iter()
-                .find(|(prefix, _)| node.starts_with(prefix))
-                .map(|(_, m)| m);
-        }
-        if let Some(m) = model {
-            nodes
-                .entry(m)
-                .or_default()
-                .insert(node.to_string(), state.eq_ignore_ascii_case("idle"));
-        }
-    }
-    nodes
-        .into_iter()
-        .map(|(m, states)| {
-            let idle = states.values().filter(|&&v| v).count();
-            (m.to_string(), format!("{idle}/{}", states.len()))
-        })
-        .collect()
-}
-
-pub fn cluster_nodes(cluster: &str) -> HashMap<String, String> {
-    let local = if hostname_short().starts_with("cuda-ui") {
-        "cuda"
-    } else {
-        "arf"
-    };
-    let raw = if cluster != local {
-        let host = if cluster == "cuda" { "cuda-ui" } else { "arf-ui3" };
-        run(
-            "ssh",
-            &[
-                "-n",
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "StrictHostKeyChecking=yes",
-                "-o",
-                "ConnectTimeout=8",
-                host,
-                "sinfo -N -h -o '%N|%T|%G|%f'",
-            ],
-            18,
-        )
-    } else {
-        run("sinfo", &["-N", "-h", "-o", "%N|%T|%G|%f"], 18)
-    };
-    idle_nodes(raw.as_deref())
 }
 
 #[cfg(test)]
@@ -296,29 +172,10 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn test_queue_parsing() {
-        assert_eq!(parse_jobs_output(None), "n/a");
-        assert_eq!(parse_jobs_output(Some("")), "0");
-        assert_eq!(
-            parse_jobs_output(Some("RUNNING\nRUNNING\nPENDING")),
-            "2 running   1 pending"
-        );
-    }
-
-    #[test]
     fn test_compact_agent_summary() {
         let agents = vec![json!({"agent_status": "idle"})];
         assert_eq!(summarize_agents(Some(&agents)), "1 idle");
         assert_eq!(summarize_agents(None), "—");
     }
 
-    #[test]
-    fn test_truba_idle_nodes() {
-        let raw = "akya1|idle|gpu:4|akya-cuda\nakya1|idle|gpu:4|akya-cuda\n\
-                   k1|mixed|gpu:4|H100\nk2|idle*|gpu:4|H200\nk3|idle|gpu:4|H200";
-        let counts = idle_nodes(Some(raw));
-        assert_eq!(counts.get("V100").map(String::as_str), Some("1/1"));
-        assert_eq!(counts.get("H100").map(String::as_str), Some("0/1"));
-        assert_eq!(counts.get("H200").map(String::as_str), Some("1/2"));
-    }
 }

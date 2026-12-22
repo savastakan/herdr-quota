@@ -15,24 +15,17 @@ use herdr_quota::util::now_secs;
 enum TaskId {
     Provider(Provider),
     System,
-    Slurm,
-    Cuda,
-    Arf,
 }
 
 enum TaskResult {
     Provider(Provider, QuotaValue),
     System(Vec<(String, String)>),
-    Slurm(String),
-    Cuda(HashMap<String, String>),
-    Arf(HashMap<String, String>),
 }
 
 fn task_interval(id: TaskId) -> Duration {
     match id {
         TaskId::Provider(p) => Duration::from_secs_f64(p.poll_interval_secs()),
         TaskId::System => Duration::from_secs(15),
-        TaskId::Slurm | TaskId::Cuda | TaskId::Arf => Duration::from_secs(60),
     }
 }
 
@@ -41,9 +34,6 @@ fn spawn_task(id: TaskId, force: bool, tx: mpsc::Sender<TaskResult>) {
         let res = match id {
             TaskId::Provider(p) => TaskResult::Provider(p, fetch_shared(p, force)),
             TaskId::System => TaskResult::System(overview::snapshot()),
-            TaskId::Slurm => TaskResult::Slurm(overview::jobs()),
-            TaskId::Cuda => TaskResult::Cuda(overview::cluster_nodes("cuda")),
-            TaskId::Arf => TaskResult::Arf(overview::cluster_nodes("arf")),
         };
         let _ = tx.send(res);
     });
@@ -77,16 +67,8 @@ fn run_dashboard() {
     let (tx, rx) = mpsc::channel::<TaskResult>();
     let mut task_ids: Vec<TaskId> = Provider::ALL.into_iter().map(TaskId::Provider).collect();
     task_ids.push(TaskId::System);
-    task_ids.push(TaskId::Slurm);
 
     let mut values = DashboardValues::default();
-    if overview::truba_host() {
-        task_ids.push(TaskId::Cuda);
-        task_ids.push(TaskId::Arf);
-        values.cuda = Some(HashMap::new());
-        values.arf = Some(HashMap::new());
-    }
-
     let mut pending: HashSet<TaskId> = HashSet::new();
     let mut deadlines: HashMap<TaskId, Instant> = HashMap::new();
     let mut history: HashMap<Provider, RetainedState> = HashMap::new();
@@ -116,18 +98,6 @@ fn run_dashboard() {
                 TaskResult::System(rows) => {
                     pending.remove(&TaskId::System);
                     values.system = rows;
-                }
-                TaskResult::Slurm(j) => {
-                    pending.remove(&TaskId::Slurm);
-                    values.slurm = Some(j);
-                }
-                TaskResult::Cuda(map) => {
-                    pending.remove(&TaskId::Cuda);
-                    values.cuda = Some(map);
-                }
-                TaskResult::Arf(map) => {
-                    pending.remove(&TaskId::Arf);
-                    values.arf = Some(map);
                 }
             }
         }

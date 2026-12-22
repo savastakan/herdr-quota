@@ -19,9 +19,6 @@ pub enum Color {
 pub struct DashboardValues {
     pub providers: HashMap<Provider, QuotaValue>,
     pub system: Vec<(String, String)>,
-    pub slurm: Option<String>,
-    pub cuda: Option<HashMap<String, String>>,
-    pub arf: Option<HashMap<String, String>>,
 }
 
 pub fn remaining_at(reset: Option<f64>, now: f64) -> String {
@@ -161,34 +158,6 @@ pub fn quota_line(values: &HashMap<Provider, QuotaValue>, width: usize) -> Strin
 pub fn status_line(values: &DashboardValues, width: usize) -> String {
     let mut parts: Vec<String> = Vec::new();
 
-    if values.cuda.is_some() || values.arf.is_some() {
-        let mut nodes: HashMap<&str, &str> = HashMap::new();
-        if let Some(ref map) = values.cuda {
-            for (k, v) in map {
-                nodes.insert(k.as_str(), v.as_str());
-            }
-        }
-        if let Some(ref map) = values.arf {
-            for (k, v) in map {
-                nodes.insert(k.as_str(), v.as_str());
-            }
-        }
-        let mut truba_parts = vec!["TRUBA".to_string()];
-        for model in ["H200", "H100", "A100", "V100", "P100"] {
-            if model == "A100" && !nodes.contains_key(model) {
-                continue;
-            }
-            let part = format!("{model}:{}", nodes.get(model).copied().unwrap_or("?"));
-            let candidate_len = truba_parts.iter().map(|p| p.chars().count()).sum::<usize>()
-                + truba_parts.len()
-                + part.chars().count();
-            if candidate_len <= width {
-                truba_parts.push(part);
-            }
-        }
-        parts.push(truncate_chars(&truba_parts.join(" "), width));
-    }
-
     let default_sys = vec![(String::new(), "Loading…".to_string())];
     let sys_rows = if values.system.is_empty() {
         &default_sys
@@ -197,12 +166,7 @@ pub fn status_line(values: &DashboardValues, width: usize) -> String {
     };
 
     for (label, value) in sys_rows {
-        let actual_val = if label == "Jobs" {
-            values.slurm.as_deref().unwrap_or("…")
-        } else {
-            value.as_str()
-        };
-        let mut part = format!("{label} {actual_val}").trim().to_string();
+        let mut part = format!("{label} {value}").trim().to_string();
         if part.chars().count() > 24 {
             part = format!("{}…", truncate_chars(&part, 23));
         }
@@ -234,26 +198,13 @@ pub fn token_color(token: &str) -> Color {
             };
         }
     }
-    if let Some((a, b)) = token.split_once('/') {
-        if !a.is_empty()
-            && !b.is_empty()
-            && a.bytes().all(|c| c.is_ascii_digit())
-            && b.bytes().all(|c| c.is_ascii_digit())
-        {
-            return if a.parse::<u32>().unwrap_or(0) > 0 {
-                Color::Green
-            } else {
-                Color::Red
-            };
-        }
-    }
     match token {
-        "working" | "running" | "done" => Color::Green,
-        "blocked" | "pending" | "unknown" | "n/a" | "?" => Color::Yellow,
+        "working" | "done" => Color::Green,
+        "blocked" | "unknown" | "n/a" => Color::Yellow,
         "|" => Color::Dim,
         "…" | "idle" => Color::None,
         "Claude" | "Codex" | "Gemini" | "OpenCode" | "Go" | "Cl" | "Co" | "Ge" | "Fable"
-        | "TRUBA" | "CPU" | "RAM" | "Disk" | "Jobs" | "Load" | "F" | "M" => Color::Cyan,
+        | "CPU" | "RAM" | "Disk" | "Load" | "F" | "M" => Color::Cyan,
         _ => Color::None,
     }
 }
@@ -483,18 +434,14 @@ mod tests {
         assert_eq!(token_color("69%"), Color::Green);
         assert_eq!(token_color("70%"), Color::Yellow);
         assert_eq!(token_color("90%"), Color::Red);
-        assert_eq!(token_color("0/24"), Color::Red);
-        assert_eq!(token_color("9/35"), Color::Green);
-        assert_eq!(token_color("TRUBA"), Color::Cyan);
         assert_eq!(token_color("OpenCode"), Color::Cyan);
         assert_eq!(token_color("Go"), Color::Cyan);
-        assert_eq!(token_color("pending"), Color::Yellow);
         assert_eq!(token_color("working"), Color::Green);
         assert_eq!(token_color("|"), Color::Dim);
     }
 
     #[test]
-    fn test_two_lines_and_truba() {
+    fn test_two_lines() {
         let mut values = DashboardValues::default();
         values.providers.insert(
             Provider::Claude,
@@ -514,23 +461,11 @@ mod tests {
         );
         values.system = vec![
             ("CPU".into(), "8%".into()),
-            ("Jobs".into(), "".into()),
         ];
-        values.slurm = Some("0".into());
 
         assert!(quota_line(&values.providers, 120).contains("Fable:40%"));
         assert!(quota_line(&values.providers, 120).contains("OpenCode Go 30d:15%"));
-        assert_eq!(status_line(&values, 100), "CPU 8% | Jobs 0");
+        assert_eq!(status_line(&values, 100), "CPU 8%");
 
-        let mut truba = DashboardValues::default();
-        let mut cuda = HashMap::new();
-        cuda.insert("V100".into(), "1/1".into());
-        cuda.insert("H100".into(), "0/1".into());
-        cuda.insert("H200".into(), "1/2".into());
-        truba.cuda = Some(cuda);
-        truba.arf = Some(HashMap::new());
-        let line = status_line(&truba, 80);
-        assert!(line.starts_with("TRUBA H200:1/2 H100:0/1"), "got: {line}");
-        assert!(line.contains("P100:?"), "got: {line}");
     }
 }
