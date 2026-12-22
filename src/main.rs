@@ -5,8 +5,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use herdr_quota::cache::RetainedState;
-use herdr_quota::format::{quota_line, render_ansi_line, status_line, DashboardValues};
-use herdr_quota::overview;
+use herdr_quota::format::{quota_line, render_ansi_line};
 use herdr_quota::quota::{fetch_shared, retain_windows, Provider, QuotaValue};
 use herdr_quota::tui::RawTerminal;
 use herdr_quota::util::now_secs;
@@ -14,18 +13,15 @@ use herdr_quota::util::now_secs;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum TaskId {
     Provider(Provider),
-    System,
 }
 
 enum TaskResult {
     Provider(Provider, QuotaValue),
-    System(Vec<(String, String)>),
 }
 
 fn task_interval(id: TaskId) -> Duration {
     match id {
         TaskId::Provider(p) => Duration::from_secs_f64(p.poll_interval_secs()),
-        TaskId::System => Duration::from_secs(15),
     }
 }
 
@@ -33,7 +29,6 @@ fn spawn_task(id: TaskId, force: bool, tx: mpsc::Sender<TaskResult>) {
     thread::spawn(move || {
         let res = match id {
             TaskId::Provider(p) => TaskResult::Provider(p, fetch_shared(p, force)),
-            TaskId::System => TaskResult::System(overview::snapshot()),
         };
         let _ = tx.send(res);
     });
@@ -65,15 +60,13 @@ fn run_dashboard() {
     let use_colors = term.supports_color();
 
     let (tx, rx) = mpsc::channel::<TaskResult>();
-    let mut task_ids: Vec<TaskId> = Provider::ALL.into_iter().map(TaskId::Provider).collect();
-    task_ids.push(TaskId::System);
+    let task_ids: Vec<TaskId> = Provider::ALL.into_iter().map(TaskId::Provider).collect();
 
-    let mut values = DashboardValues::default();
+    let mut values = HashMap::new();
     let mut pending: HashSet<TaskId> = HashSet::new();
     let mut deadlines: HashMap<TaskId, Instant> = HashMap::new();
     let mut history: HashMap<Provider, RetainedState> = HashMap::new();
     let mut force_refresh: HashSet<TaskId> = HashSet::new();
-    let mut page: usize = 0;
 
     loop {
         let now = Instant::now();
@@ -93,37 +86,18 @@ fn run_dashboard() {
                     let (retained, next_state) =
                         retain_windows(history.get(&p), val, now_secs(), None);
                     history.insert(p, next_state);
-                    values.providers.insert(p, retained);
-                }
-                TaskResult::System(rows) => {
-                    pending.remove(&TaskId::System);
-                    values.system = rows;
+                    values.insert(p, retained);
                 }
             }
         }
 
-        let (h, w) = term.size();
-        let top = quota_line(&values.providers, w);
-        let status = status_line(&values, w);
-        let raw_lines: Vec<String> = if h <= 1 {
-            if page % 2 == 0 {
-                vec![top]
-            } else {
-                vec![status]
-            }
-        } else {
-            vec![top, status]
-        };
-        let rendered: Vec<String> = raw_lines
-            .iter()
-            .map(|l| render_ansi_line(l, use_colors))
-            .collect();
-        term.draw(&rendered);
+        let (_, w) = term.size();
+        let line = render_ansi_line(&quota_line(&values, w), use_colors);
+        term.draw(&[line]);
 
         if let Some(key) = term.poll_key(500) {
             match key {
                 27 | b'q' | 3 => return,
-                b't' => page = page.wrapping_add(1),
                 b'r' => {
                     for p in Provider::ALL {
                         force_refresh.insert(TaskId::Provider(p));

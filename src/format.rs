@@ -15,12 +15,6 @@ pub enum Color {
     Dim,
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct DashboardValues {
-    pub providers: HashMap<Provider, QuotaValue>,
-    pub system: Vec<(String, String)>,
-}
-
 pub fn remaining_at(reset: Option<f64>, now: f64) -> String {
     let Some(reset) = reset else {
         return String::new();
@@ -155,37 +149,6 @@ pub fn quota_line(values: &HashMap<Provider, QuotaValue>, width: usize) -> Strin
     quota_line_at(values, width, now_secs())
 }
 
-pub fn status_line(values: &DashboardValues, width: usize) -> String {
-    let mut parts: Vec<String> = Vec::new();
-
-    let default_sys = vec![(String::new(), "Loading…".to_string())];
-    let sys_rows = if values.system.is_empty() {
-        &default_sys
-    } else {
-        &values.system
-    };
-
-    for (label, value) in sys_rows {
-        let mut part = format!("{label} {value}").trim().to_string();
-        if part.chars().count() > 24 {
-            part = format!("{}…", truncate_chars(&part, 23));
-        }
-        let candidate_len = parts.iter().map(|p| p.chars().count()).sum::<usize>()
-            + parts.len()
-            + part.chars().count();
-        if candidate_len <= width {
-            parts.push(part);
-        }
-    }
-
-    let spaced = parts.join(" | ");
-    if spaced.chars().count() <= width {
-        spaced
-    } else {
-        parts.join(" ")
-    }
-}
-
 pub fn token_color(token: &str) -> Color {
     if let Some(num_str) = token.strip_suffix('%') {
         if let Ok(used) = num_str.parse::<u32>() {
@@ -199,12 +162,11 @@ pub fn token_color(token: &str) -> Color {
         }
     }
     match token {
-        "working" | "done" => Color::Green,
-        "blocked" | "unknown" | "n/a" => Color::Yellow,
+        "n/a" => Color::Yellow,
         "|" => Color::Dim,
-        "…" | "idle" => Color::None,
+        "…" => Color::None,
         "Claude" | "Codex" | "Gemini" | "OpenCode" | "Go" | "Cl" | "Co" | "Ge" | "Fable"
-        | "CPU" | "RAM" | "Disk" | "Load" | "F" | "M" => Color::Cyan,
+        | "F" | "M" => Color::Cyan,
         _ => Color::None,
     }
 }
@@ -436,36 +398,30 @@ mod tests {
         assert_eq!(token_color("90%"), Color::Red);
         assert_eq!(token_color("OpenCode"), Color::Cyan);
         assert_eq!(token_color("Go"), Color::Cyan);
-        assert_eq!(token_color("working"), Color::Green);
         assert_eq!(token_color("|"), Color::Dim);
     }
 
     #[test]
-    fn test_two_lines() {
-        let mut values = DashboardValues::default();
-        values.providers.insert(
+    fn test_provider_labels() {
+        let mut values = HashMap::new();
+        values.insert(
             Provider::Claude,
             QuotaValue::Rows(vec![("Fable".into(), Some(40.0), None)]),
         );
-        values.providers.insert(
+        values.insert(
             Provider::Codex,
             QuotaValue::Rows(vec![("5h".into(), Some(10.0), None)]),
         );
-        values.providers.insert(
+        values.insert(
             Provider::Gemini,
             QuotaValue::Rows(vec![("7d".into(), Some(20.0), None)]),
         );
-        values.providers.insert(
+        values.insert(
             Provider::OpenCodeGo,
             QuotaValue::Rows(vec![("30d".into(), Some(15.0), None)]),
         );
-        values.system = vec![
-            ("CPU".into(), "8%".into()),
-        ];
-
-        assert!(quota_line(&values.providers, 120).contains("Fable:40%"));
-        assert!(quota_line(&values.providers, 120).contains("OpenCode Go 30d:15%"));
-        assert_eq!(status_line(&values, 100), "CPU 8%");
+        assert!(quota_line(&values, 120).contains("Fable:40%"));
+        assert!(quota_line(&values, 120).contains("OpenCode Go 30d:15%"));
 
     }
 }

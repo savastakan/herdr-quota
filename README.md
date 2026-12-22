@@ -1,6 +1,6 @@
 # Herdr AI Quota
 
-See AI quota usage and reset times in two lines at the bottom of [Herdr](https://herdr.dev/tui/). Written in Rust with minimal resource usage. Your terminal keeps keyboard focus.
+See AI quota usage and reset times in one line at the bottom of [Herdr](https://herdr.dev/tui/). Written in Rust with minimal resource usage. Your terminal keeps keyboard focus.
 
 [Quick start](#quick-start) · [Open at startup](#open-at-startup) · [Reading the panel](#reading-the-panel) · [Local development](#local-development)
 
@@ -22,7 +22,7 @@ You can also select **AI Quota** from Herdr’s actions. Running the action agai
 | Claude, Codex and OpenCode Go | Install the [CodexBar CLI](https://github.com/steipete/CodexBar/blob/main/docs/cli.md) and sign in to the providers you use. For OpenCode Go, set `OPENCODE_API_KEY` (or configure `opencodego` in CodexBar). Fable appears when Claude reports a separate quota. |
 | Gemini | Install the [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/), sign in and check that `agy usage --json` returns the Gemini Models group. |
 
-Focus the panel to press <kbd>r</kbd> for a refresh, <kbd>t</kbd> to toggle views on a 1-row terminal, or <kbd>q</kbd> / <kbd>Esc</kbd> to close it.
+Focus the panel to press <kbd>r</kbd> for a refresh, or <kbd>q</kbd> / <kbd>Esc</kbd> to close it.
 
 ## Open at startup
 
@@ -54,7 +54,7 @@ Things to know:
 
 ## Reading the panel
 
-**Top row** · Each percentage shows quota **used** for **Claude**, **Codex**, **Gemini** and **OpenCode Go**. After the slash comes the reset in local time: a clock time if it is less than 24 hours away (`16:45`), otherwise a date and time (`21Dec 15:00`). Wide terminals put the countdown in front, as in `7d:36%/5d16h(21Dec 15:00)`. When space is short, shared resets appear once, then provider names shrink to `Cl`, `Co`, `Ge` and `Go`. Narrow terminals hide resets and abbreviate window labels (`5`, `7`, `F`, `M`).
+Each percentage shows quota **used** for **Claude**, **Codex**, **Gemini** and **OpenCode Go**. After the slash comes the reset in local time: a clock time if it is less than 24 hours away (`16:45`), otherwise a date and time (`21Dec 15:00`). Wide terminals put the countdown in front, as in `7d:36%/5d16h(21Dec 15:00)`. When space is short, shared resets appear once, then provider names shrink to `Cl`, `Co`, `Ge` and `Go`. Narrow terminals hide resets and abbreviate window labels (`5`, `7`, `F`, `M`).
 
 `5h:n/a` means Claude did not report a five-hour window, not zero usage;
 `Fable:n/a` means per-model breakdown was temporarily unavailable (for example
@@ -67,7 +67,6 @@ session windows and until reset for weekly/monthly windows). `Verify: agy usage`
 Google requires account verification: run `agy usage` in your terminal,
 follow the browser instructions and press `r` in the panel.
 
-**Bottom row** · Host status stays below quota.
 Stock Herdr reserves at least 10% of the split, including borders. See the [optional compact layout](#optional-compact-layout) to remove the extra space.
 
 | Example | Meaning | Refresh |

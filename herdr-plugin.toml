@@ -2,7 +2,7 @@ id = "stakan.quota"
 name = "AI Quota"
 version = "2.0.0"
 min_herdr_version = "0.9.5"
-description = "Track Claude, Fable, Codex, Gemini and OpenCode Go usage alongside Herdr and system status"
+description = "Track Claude, Fable, Codex, Gemini and OpenCode Go usage"
 platforms = ["linux", "macos"]
 
 [[build]]
